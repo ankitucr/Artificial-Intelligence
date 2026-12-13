@@ -36,11 +36,11 @@ const DEFAULT_SOURCES = {
 };
 
 const LIMITS = Object.freeze({
-  reposPerCycle: 2,
-  filesPerRepo: 7,
+  reposPerCycle: 1,
+  filesPerRepo: 5,
   maxFileBytes: 110000,
   maxTreeEntries: 18000,
-  maxFetchesPerCycle: 18,
+  maxFetchesPerCycle: 8,
   timeoutMs: 12000,
   maxSkills: 5000,
   maxIndexLines: 12000
