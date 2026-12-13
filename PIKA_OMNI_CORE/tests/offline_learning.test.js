@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('fs-extra');
 const path=require('path');
 const {tokens,similarity}=require('../core/offline_cognition');
-const {inspectSource,mergeCandidates,revisionOf}=require('../services/repo_learning_loop');
+const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf}=require('../services/repo_learning_loop');
 const {compileSkillModules}=require('../services/skill_compiler');
 test('tokenizer normalizes Hinglish and code tokens',()=>{
  const got=tokens('PIKA code सीखो with Termux');
@@ -20,6 +20,23 @@ test('AST inspection extracts functions without executing source',()=>{
  assert.ok(result.functions.some(x=>x.name==='learn'));
  assert.ok(result.functions.some(x=>x.name==='anonymous'&&x.async));
 });
+test('Python structural inspection extracts functions, classes and imports',()=>{
+ const source='import os\\nfrom pathlib import Path\\nasync def fetch_data():\\n    return Path(".")\\nclass Worker:\\n    def run(self):\\n        return os.getcwd()';
+ const result=inspectPythonSource('sample.py',source);
+ assert.equal(result.parser,'python-indentation-structure-v1');
+ assert.equal(result.parseable,null);
+ assert.equal(result.functions.length,2);
+ assert.equal(result.classes.length,1);
+ assert.equal(result.imports.length,2);
+});
+test('empty repositories are reported separately from repositories with source findings',()=>{
+ const report={repositories:0,repositories_scanned:0,empty_repositories:0};
+ accountRepositoryResult(report,[]);
+ accountRepositoryResult(report,[{file:'main.js'}]);
+ assert.equal(report.repositories_scanned,2);
+ assert.equal(report.repositories,1);
+ assert.equal(report.empty_repositories,1);
+});
 test('invalid JavaScript is rejected by the source inspector',()=>{
  const result=inspectSource('broken.js','function ( {');
  assert.equal(result.parseable,false);
@@ -34,9 +51,9 @@ test('repository queue deduplicates revisions and preserves retry metadata',()=>
  assert.equal(mergeCandidates(queue,[first],new Set([revision])).length,0);
 });
 test('compiler generates runnable deterministic local skill modules',async()=>{
- const skills=['research_ast_analysis','research_validation','research_code_evolution','research_continual_learning','research_repository_research','research_performance'].map(id=>({id,name:id,examples:[]}));
+ const skills=['research_ast_analysis','research_validation','research_code_evolution','research_continual_learning','research_repository_research','research_performance','research_python_structure'].map(id=>({id,name:id,examples:[]}));
  const result=await compileSkillModules({skills});
- assert.equal(result.count,6);
+ assert.equal(result.count,7);
  const dir=path.join(__dirname,'../data/generated_skills');
  const astPath=path.join(dir,'research_ast_analysis.js');
  const validatePath=path.join(dir,'research_validation.js');
@@ -48,4 +65,9 @@ test('compiler generates runnable deterministic local skill modules',async()=>{
  const valid=require(validatePath).run({source:'function valid(){ return true; }'});
  const invalid=require(validatePath).run({source:'function ( {'});
  assert.equal(valid.result.valid,true);assert.equal(invalid.result.valid,false);
+ const pythonPath=path.join(dir,'research_python_structure.js');
+ assert.ok(await fs.pathExists(pythonPath));
+ delete require.cache[require.resolve(pythonPath)];
+ const python=require(pythonPath).run({source:'async def load():\\n    return 1\\nclass Agent:\\n    pass'});
+ assert.equal(python.success,true);assert.equal(python.result.functionCount,1);assert.equal(python.result.classCount,1);
 });
