@@ -32,15 +32,13 @@ Anonymous public REST API access has a small per-IP request budget. PIKA therefo
 - Core changes must be validated, backed up and reversible. This stops a malformed or hostile public repository from corrupting the live Termux installation.
 
 ## Termux
+
+On an older checkout with local edits, bootstrap the safe sync script without overwriting the existing working tree:
+
 ```sh
-pkg update
-pkg install nodejs-lts git
-cd ~/Artificial-Intelligence
-git switch pika-omni-offline-evolution
-cd PIKA_OMNI_CORE
-npm run sync:termux
-npm run test:offline
-npm run learn:repos
+cd ~/Artificial-Intelligence/PIKA_OMNI_CORE
+curl -fsSL https://raw.githubusercontent.com/ankitucr/Artificial-Intelligence/pika-omni-offline-evolution/PIKA_OMNI_CORE/termux-safe-sync.sh -o "$TMPDIR/pika-safe-sync.sh"
+PIKA_CORE_DIR="$PWD" bash "$TMPDIR/pika-safe-sync.sh"
 npm start
 ```
 
