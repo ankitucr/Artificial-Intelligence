@@ -253,9 +253,13 @@ function storeSkill(skill) {
     current.confidence = Math.max(Number(current.confidence) || 0, skill.confidence);
     current.updatedAt = new Date().toISOString();
     atomicJsonWrite(file, current);
+    return true;
   } else {
+    const count = fs.readdirSync(SKILLS_DIR).filter(name => name.endsWith('.json')).length;
+    if (count >= LIMITS.maxSkills) return false;
     skill.createdAt = new Date().toISOString();
     atomicJsonWrite(file, skill);
+    return true;
   }
 }
 
@@ -265,6 +269,14 @@ function appendIndex(record, seen) {
   const line = JSON.stringify({ ...record, indexedAt: new Date().toISOString() }) + '\n';
   fs.appendFileSync(INDEX_FILE, line, 'utf8');
   seen.add(key);
+  if (seen.size > LIMITS.maxIndexLines) {
+    const rows = fs.readFileSync(INDEX_FILE, 'utf8').split('\n').filter(Boolean);
+    if (rows.length > LIMITS.maxIndexLines) {
+      const temp = INDEX_FILE + '.tmp';
+      fs.writeFileSync(temp, rows.slice(-LIMITS.maxIndexLines).join('\n') + '\n', 'utf8');
+      fs.renameSync(temp, INDEX_FILE);
+    }
+  }
   return true;
 }
 
@@ -313,8 +325,8 @@ async function ingestSource(source, seen, metrics) {
   if (!appendIndex(record, seen)) { metrics.skipped++; return; }
   metrics.filesRead++;
   for (const manifest of manifests) {
-    storeSkill(makeSkill({ ...source, symbols }, manifest));
-    metrics.skillsCreated++;
+    if (storeSkill(makeSkill({ ...source, symbols }, manifest))) metrics.skillsCreated++;
+    else metrics.skipped++;
   }
 }
 
