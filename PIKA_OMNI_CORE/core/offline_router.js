@@ -94,6 +94,8 @@ async function processMessage(userMessage,isAutonomous){
     if(localMemory){sections.push('PIKA local memory:\n'+clean(localMemory,2000));source='local_memory';}
     if(wiki&&wiki.extract){sections.push('Wikipedia summary: '+wiki.extract+'\nSource: '+wiki.url);if(source==='offline_retrieval')source='wikipedia_retrieval';}
     if(results.length){sections.push('Public web results:\n'+results.map((item,index)=>(index+1)+'. '+item.title+'\n'+(item.snippet||'No snippet available.')+'\nSource: '+item.url).join('\n\n'));if(source==='offline_retrieval')source='public_web_retrieval';}
+    const relevantSkills=skills.findRelevantSkills(query,4);
+    if(relevantSkills.length){sections.push('PIKA learned skill workflows:\n'+relevantSkills.map(skill=>'- '+skill.name+': '+(skill.workflow||[]).join(' -> ')).join('\n'));}
     const learned=skills.searchLearnedCode(query,4);
     if(learned.length){sections.push('Related code patterns indexed by PIKA:\n'+learned.map(item=>'- '+item.repository+'/'+item.path+' ['+(item.detectedCategories||[]).join(', ')+']'+(item.url?'\n  '+item.url:'')).join('\n'));}
     reply=sections.length?sections.join('\n\n'):'Mere local knowledge base aur public retrieval sources se is sawal ka reliable material nahi mila. Main bina source ke jawab gadhne ke bajay ise unresolved mark kar rahi hoon.';
