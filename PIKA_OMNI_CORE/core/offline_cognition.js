@@ -71,6 +71,18 @@ async function publicResearch(query) {
     }
   } catch (_) {}
   if(out.length) return out.slice(0,5);
+  // General web search fallback; only extract visible result titles/snippets.
+  try {
+    const html=await (await fetch('https://html.duckduckgo.com/html/?q='+q,{headers:{'User-Agent':'Mozilla/5.0 PIKA-Omni-Core'},signal:AbortSignal.timeout(9000)})).text();
+    const cheerio=require('cheerio');const $=cheerio.load(html);
+    $('.result').slice(0,5).each((_,el)=>{
+      const title=$(el).find('.result__title').text().trim();
+      const snippet=$(el).find('.result__snippet').text().trim();
+      let url=$(el).find('.result__url').attr('href')||'';
+      if(title&&snippet)out.push({source:'DuckDuckGo Web Search',title,text:snippet,url});
+    });
+  } catch (_) {}
+  if(out.length) return out.slice(0,5);
   try {
     const data=await fetchJson('https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch='+q+'&gsrlimit=4&prop=extracts&exintro=1&explaintext=1&format=json&origin=*');
     for(const page of Object.values(data.query?.pages||{})) out.push({source:'Wikipedia',title:page.title,text:(page.extract||'').slice(0,1800),url:'https://en.wikipedia.org/?curid='+page.pageid});
