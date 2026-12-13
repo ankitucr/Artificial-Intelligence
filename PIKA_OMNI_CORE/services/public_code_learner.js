@@ -60,22 +60,22 @@ async function runLearningCycle(){
  try{
   await fs.ensureDir(DATA_DIR);
   const state=await fs.readJson(STATE_FILE).catch(()=>({seen:[]}));
-  const seen=new Set(state.seen||[]);
+  const seen=new Map((state.seen||[]).map(x=>Array.isArray(x)?x:[x,0]));
   for(const topic of TOPICS){
    try{
     const result=await github('/search/repositories?q='+encodeURIComponent(topic+' in:name,description')+'&sort=updated&per_page=5');
     for(const repo of result.items||[]){
-     if(repo.private||repo.archived||repo.disabled||seen.has(repo.full_name))continue;
+     if(repo.private||repo.archived||repo.disabled||(Date.now()-(seen.get(repo.full_name)||0)<7*24*60*60*1000))continue;
      try{
       const learned=await learnFromRepository(repo);
-      summary.repositories++;summary.files+=learned.files;summary.skills+=learned.skills;seen.add(repo.full_name);
+      summary.repositories++;summary.files+=learned.files;summary.skills+=learned.skills;seen.set(repo.full_name,Date.now());
      }catch(error){summary.errors.push(repo.full_name+': '+error.message);}
      if(summary.repositories>=8)break;
     }
    }catch(error){summary.errors.push(topic+': '+error.message);}
    if(summary.repositories>=8)break;
   }
-  await fs.writeJson(STATE_FILE,{seen:[...seen].slice(-1500),lastRun:new Date().toISOString(),lastSummary:summary},{spaces:2});
+  await fs.writeJson(STATE_FILE,{seen:[...seen.entries()].slice(-1500),lastRun:new Date().toISOString(),lastSummary:summary},{spaces:2});
   return summary;
  }finally{running=false;}
 }
