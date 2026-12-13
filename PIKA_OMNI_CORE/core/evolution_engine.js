@@ -106,8 +106,8 @@ async function evolve() {
   }
   atomicWrite(CONFIG_FILE, config);
 
-  const remaining = phrases.slice(-1000);
-  atomicWrite(PENDING_FILE, []);
+  const remaining = phrases.filter(phrase => !normalizeTokens(phrase).some(token => TECH_TERMS.has(token) || ACTION_TERMS.has(token))).slice(-1000);
+  atomicWrite(PENDING_FILE, remaining);
   const summary = {
     conceptsObserved: techFound.size + actionFound.size,
     technologyTerms: [...techFound],
