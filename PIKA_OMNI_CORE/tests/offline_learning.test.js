@@ -21,7 +21,7 @@ test('AST inspection extracts functions without executing source',()=>{
  assert.ok(result.functions.some(x=>x.name==='anonymous'&&x.async));
 });
 test('Python structural inspection extracts functions, classes and imports',()=>{
- const source='import os\\nfrom pathlib import Path\\nasync def fetch_data():\\n    return Path(".")\\nclass Worker:\\n    def run(self):\\n        return os.getcwd()';
+ const source=['import os','from pathlib import Path','async def fetch_data():','    return Path(".")','class Worker:','    def run(self):','        return os.getcwd()'].join('\n');
  const result=inspectPythonSource('sample.py',source);
  assert.equal(result.parser,'python-indentation-structure-v1');
  assert.equal(result.parseable,null);
@@ -68,6 +68,7 @@ test('compiler generates runnable deterministic local skill modules',async()=>{
  const pythonPath=path.join(dir,'research_python_structure.js');
  assert.ok(await fs.pathExists(pythonPath));
  delete require.cache[require.resolve(pythonPath)];
- const python=require(pythonPath).run({source:'async def load():\\n    return 1\\nclass Agent:\\n    pass'});
+ const pythonSource=['async def load():','    return 1','class Agent:','    pass'].join('\n');
+ const python=require(pythonPath).run({source:pythonSource});
  assert.equal(python.success,true);assert.equal(python.result.functionCount,1);assert.equal(python.result.classCount,1);
 });
