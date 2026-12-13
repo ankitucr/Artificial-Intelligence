@@ -109,7 +109,7 @@ async function fetchText(url, options = {}) {
       error.rateLimitReset = response.headers.get('x-ratelimit-reset');
       throw error;
     }
-    if (body.length > LIMITS.maxFileBytes * 2) throw new Error('Response too large: ' + url);
+    if (body.length > (options.maxChars || 8000000)) throw new Error('Response too large: ' + url);
     return body;
   } finally {
     clearTimeout(timer);
@@ -381,7 +381,7 @@ async function scanPublicRepository(fullName, seen, metrics) {
         encodeURIComponent(branch).replace(/%2F/g, '/') + '/' +
         node.path.split('/').map(encodeURIComponent).join('/');
       try {
-        const text = await fetchText(rawUrl, { token, accept: 'text/plain' });
+        const text = await fetchText(rawUrl, { token, accept: 'text/plain', maxChars: LIMITS.maxFileBytes + 1000 });
         // External code remains inert data. Never eval, require, import or spawn it.
         if (/\b(process\.env\.[A-Z0-9_]*(?:KEY|TOKEN|SECRET)|-----BEGIN [A-Z ]*PRIVATE KEY-----)\b/i.test(text)) {
           metrics.skipped++;
