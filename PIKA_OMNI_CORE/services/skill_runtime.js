@@ -20,7 +20,7 @@ async function executeSkill(name,input={}){
    const normalized={...input};
    if(normalized.file&&!normalized.source){
     const file=path.resolve(String(normalized.file));
-    if(!/\.(js|cjs|mjs|ts)$/.test(file))return{success:false,error:'Only JavaScript/TypeScript source files can be read by this skill'};
+    if(!/\.(js|cjs|mjs|ts|py)$/.test(file))return{success:false,error:'Only supported source files (.js/.ts/.py) can be read by this skill'};
     normalized.source=await fs.readFile(file,'utf8');
    }
    if(name==='research_repository_research'&&!normalized.sources){
