@@ -273,8 +273,13 @@ function appendIndex(record, seen) {
     const rows = fs.readFileSync(INDEX_FILE, 'utf8').split('\n').filter(Boolean);
     if (rows.length > LIMITS.maxIndexLines) {
       const temp = INDEX_FILE + '.tmp';
-      fs.writeFileSync(temp, rows.slice(-LIMITS.maxIndexLines).join('\n') + '\n', 'utf8');
+      const retained = rows.slice(-LIMITS.maxIndexLines);
+      fs.writeFileSync(temp, retained.join('\n') + '\n', 'utf8');
       fs.renameSync(temp, INDEX_FILE);
+      seen.clear();
+      for (const row of retained) {
+        try { const item = JSON.parse(row); seen.add(item.repository + ':' + item.path + ':' + item.blobSha); } catch (_) {}
+      }
     }
   }
   return true;
