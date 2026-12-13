@@ -115,3 +115,4 @@ function startRepoLearningLoop(options={}){
  return timer;
 }
 module.exports={runLearningCycle,startRepoLearningLoop,inspectSource};
+if(require.main===module)runLearningCycle().then(report=>console.log(JSON.stringify(report,null,2))).catch(error=>{console.error(error);process.exitCode=1;});
