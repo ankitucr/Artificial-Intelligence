@@ -147,6 +147,18 @@
         #chat-input { flex: 1; background: transparent; border: 1px solid var(--ai-color); color: var(--ai-color); padding: 10px 15px; border-radius: 4px; font-family: inherit; font-size: 14px; outline: none; }
         #send-btn { background: var(--user-color); border: none; border-radius: 4px; width: 40px; height: 40px; display: flex; justify-content: center; align-items: center; cursor: pointer; flex-shrink: 0; color: #000; }
         #send-btn svg { width: 18px; height: 18px; fill: currentColor; }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                scroll-behavior: auto !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
+        @media (max-width: 600px) {
+            #pka-orb-canvas { max-width: 100%; height: auto; }
+            .code-line { contain: content; }
+        }
     </style>
 </head>
 <body>
