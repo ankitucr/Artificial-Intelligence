@@ -24,8 +24,8 @@ function makeRecipe(repo,file,content){
  if(!triggers.length)return null;
  const digest=crypto.createHash('sha256').update(content).digest('hex');
  const id='gh-'+repo.owner.login+'-'+repo.name+'-'+digest.slice(0,12);
- const patternLines=lines.filter(x=>/^\s*(?:export\s+)?(?:async\s+)?function\s|^\s*class\s|^\s*export\s+/.test(x)).slice(0,10);
- const codePattern=(patternLines.length?patternLines:lines.slice(0,30)).join('\n').slice(0,2200);
+ const start=lines.findIndex(x=>/^\s*(?:export\s+)?(?:async\s+)?function\s|^\s*class\s|^\s*export\s+/.test(x));
+ const codePattern=lines.slice(start>=0?start:0,(start>=0?start:0)+45).join('\n').slice(0,2200);
  return {
   id,name:(repo.name+' / '+path.basename(file.path)).slice(0,150),
   description:String(repo.description||'Public source-code pattern studied by PIKA').slice(0,500),
