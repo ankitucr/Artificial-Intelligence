@@ -601,13 +601,18 @@ app.post('/api/chat', async (req, res) => {
 app.get('/api/learning-status', async (req, res) => {
     try {
         const state = await fs.readJson(path.join(DATA_DIR, 'repo_learning_state.json')).catch(() => ({ cycle: 0, seen: [] }));
+        const queue = await fs.readJson(path.join(DATA_DIR, 'repo_learning_queue.json')).catch(() => ({ pending: [] }));
         const registry = await fs.readJson(path.join(DATA_DIR, 'skills_registry.json')).catch(() => ({ skills: [] }));
+        const manifest = await fs.readJson(path.join(DATA_DIR, 'generated_skills/manifest.json')).catch(() => ({ modules: [] }));
         res.json({
             mode: 'model-free',
             live: getLearningStatus(),
             cycle: state.cycle || 0,
             repositoriesStudied: (state.seen || []).length,
             skills: (registry.skills || []).length,
+            compiledSkills: (manifest.modules || []).length,
+            queuePending: (queue.pending || []).length,
+            pausedUntil: state.blocked_until ? new Date(Number(state.blocked_until)).toISOString() : null,
             lastRun: state.last_run || null,
             report: state.last_report || null
         });
@@ -969,7 +974,7 @@ const PORT = process.env.PORT || 3000;
 // DISABLED (auto_crawler removed):             console.log(`${C.GREEN}[CRAWLER]${C.RESET} Curiosity Engine Online.`);
 // DISABLED (auto_crawler removed):         }
         try {
-            startRepoLearningLoop({ intervalMinutes: 360 });
+            startRepoLearningLoop({ intervalMinutes: Number(process.env.PIKA_LEARNING_INTERVAL_MINUTES || 15) });
             console.log(`${C.GREEN}[BG OK]${C.RESET} RepoLearning scheduler registered. First progress logs will appear after the 3-second boot delay.`);
         } catch (error) {
             console.error(`${C.RED}[BG FAIL]${C.RESET} RepoLearning scheduler: ${error.message}`);
