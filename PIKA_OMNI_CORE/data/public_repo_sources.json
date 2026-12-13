@@ -1,0 +1,16 @@
+{
+  "repositories": [
+    "microsoft/autogen",
+    "langchain-ai/langgraph",
+    "Significant-Gravitas/AutoGPT",
+    "All-Hands-AI/OpenHands",
+    "crewAIInc/crewAI",
+    "microsoft/semantic-kernel"
+  ],
+  "search_queries": [
+    "self improving coding agent",
+    "autonomous code evolution engine",
+    "agent skills memory planner",
+    "safe code mutation sandbox"
+  ]
+}
