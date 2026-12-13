@@ -61,6 +61,8 @@ const LOCAL_STUDY_FILES = [
 let running = false;
 let intervalHandle = null;
 let lastMetrics = { status: 'not_started', sourcesRead: 0, filesRead: 0, skillsCreated: 0, skipped: 0 };
+let statusSnapshot = null;
+let statusSnapshotAt = 0;
 
 function sha(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -432,6 +434,7 @@ async function runLearningCycle() {
     atomicJsonWrite(STATE_FILE, state);
     metrics.status = 'completed';
     lastMetrics = { ...metrics, errors: metrics.errors.slice(0, 20) };
+    statusSnapshotAt = 0;
     console.log('[CODE LEARNER] cycle=' + state.cycle + ' repos=' + metrics.sourcesRead + ' files=' + metrics.filesRead + ' skills=' + metrics.skillsCreated);
     return lastMetrics;
   } catch (error) {
@@ -468,20 +471,22 @@ function stopCodeLearningLoop() {
 }
 
 function getLearningStatus() {
+  if (statusSnapshot && Date.now() - statusSnapshotAt < 300000) return { ...statusSnapshot, lastMetrics };
   ensureFiles();
   const state = safeJson(STATE_FILE, {});
   let skillCount = 0;
   try { skillCount = fs.readdirSync(SKILLS_DIR).filter(name => name.endsWith('.json')).length; } catch (_) {}
   let indexedFiles = 0;
   try { indexedFiles = fs.readFileSync(INDEX_FILE, 'utf8').split('\n').filter(Boolean).length; } catch (_) {}
-  return {
+  statusSnapshot = {
     loopActive: !!intervalHandle,
     cycle: state.cycle || 0,
     updatedAt: state.updatedAt || null,
     indexedFiles,
-    skillCount,
-    lastMetrics
+    skillCount
   };
+  statusSnapshotAt = Date.now();
+  return { ...statusSnapshot, lastMetrics };
 }
 
 module.exports = {
