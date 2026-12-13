@@ -16,7 +16,6 @@ const { trackAction }            = require('./services/tracker.js');
 const { startFeeder }            = require('./services/feeder.js');
 // DISABLED (auto_crawler removed): const { runInfiniteLoop }        = require('./services/auto_crawler.js');
 const { startAutoEvolutionLoop } = require('./services/autonomous_mutator.js');
-const { evolve }                 = require('./core/evolution_engine.js');
 const { getLearningStatus }      = require('./services/code_learning_loop.js');
 
 // ==========================================
@@ -425,7 +424,6 @@ function resetSleepTimer() {
             await Promise.allSettled([
                 safeRun('Feeder',     () => startFeeder()),
 // DISABLED (night_train removed):                 safeRun('NightTrain', () => typeof startNightTrain === 'function' ? startNightTrain() : null),
-                safeRun('Evolve',     () => evolve()),
                 safeRun('AutoPulse',  () => autonomousPulse()),
             ]);
         }
@@ -965,7 +963,7 @@ const PORT = process.env.PORT || 3000;
 // DISABLED (auto_crawler removed):         }
         if (typeof startAutoEvolutionLoop === 'function') {
             safeRun('AutoEvolution', () => startAutoEvolutionLoop());
-            console.log(`${C.GREEN}[MUTATOR]${C.RESET} Evolution Loop Online.`);
+            console.log(`${C.GREEN}[LEARNING]${C.RESET} Offline code-learning loop Online.`);
         }
         if (typeof startPikaAwakening === 'function') {
             safeRun('Awakening', () => startPikaAwakening());
