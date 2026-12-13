@@ -587,6 +587,53 @@ textarea::placeholder { color: var(--text-3); }
   }
 }
 
+
+/* ═══════════════════════════════════════════════════════════════
+   OFFLINE EDITION — MOBILE PERFORMANCE OVERRIDES
+   Keep the neon identity; remove expensive idle rendering work.
+══════════════════════════════════════════════════════════════ */
+.amb-blob {
+  filter: blur(56px);
+  opacity: .18;
+}
+.amb-blob-1, .amb-blob-2 {
+  animation: none !important;
+}
+.amb-grid {
+  contain: strict;
+}
+.msg {
+  content-visibility: auto;
+  contain-intrinsic-size: 1px 96px;
+}
+@media (max-width: 640px) {
+  .amb-blob {
+    display: none !important;
+  }
+  .scan-ring, .scan-beam, .scan-line {
+    animation: none !important;
+    opacity: .12 !important;
+  }
+  .app, .chat-col, .avatar-col {
+    min-height: 0;
+  }
+  .msg-bubble, .topbar, .composer, .chip {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .msg-bubble {
+    box-shadow: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 </style>
 </head>
 <body>
@@ -1003,7 +1050,11 @@ function applyLayout() {
   }
 }
 applyLayout();
-window.addEventListener('resize', applyLayout);
+let layoutFrame = 0;
+window.addEventListener('resize', () => {
+  if (layoutFrame) cancelAnimationFrame(layoutFrame);
+  layoutFrame = requestAnimationFrame(() => { layoutFrame = 0; applyLayout(); });
+}, { passive: true });
 
 // ── ELEMENTS ──────────────────────────────
 const $ = id => document.getElementById(id);
@@ -1185,7 +1236,7 @@ btnVoice.onclick = () => {
 // ── SOCKET ────────────────────────────────
 function initSocket() {
   try {
-    socket = io('http://localhost:3000', { transports:['websocket','polling'] });
+    socket = io(window.location.origin, { transports:['websocket','polling'], reconnectionDelayMax: 5000 });
     socket.on('connect', () => {
       connLed.className='conn-dot-led ok'; connTxt.textContent='Live';
       socket.emit('request_status');
@@ -1215,7 +1266,7 @@ function updateStats(s) {
     upEl.textContent = h>0 ? `${h}h ${m%60}m` : `${m}m`;
   }
 }
-setInterval(()=>{ if(socket?.connected) socket.emit('request_status'); },30000);
+setInterval(()=>{ if(socket?.connected) socket.emit('request_status'); },60000);
 
 // ── STATE HELPERS ─────────────────────────
 function setBusy(on) {
