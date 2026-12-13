@@ -96,7 +96,7 @@ function saveClassifier(classifier, target) {
     classifier.save(target, error => error ? reject(error) : resolve());
   });
 }
-async function trainOmniBrain() {
+async function trainOmniBrain(options = {}) {
   fs.ensureDirSync(DATA_DIR);
   let trainingData = await fs.readJson(DATA_FILE).catch(() => BASIC_DATA.slice());
   if (!Array.isArray(trainingData)) trainingData = BASIC_DATA.slice();
@@ -109,7 +109,8 @@ async function trainOmniBrain() {
     }
   }
   const config = await fs.readJson(CONFIG_PATH).catch(() => ({ tech_core: {}, action: {} }));
-  trainingData = mergeVault(trainingData);
+  if (options.includeVault !== false) trainingData = mergeVault(trainingData);
+  trainingData = trainingData.slice(-10000);
   const bayes = new natural.BayesClassifier();
   const logistic = new natural.LogisticRegressionClassifier();
 
@@ -174,7 +175,7 @@ async function addKnowledgeAndRetrain(newText, intent) {
   }
   if (!added) return { added: false, reason: 'already learned' };
   await fs.writeJson(DATA_FILE, trainingData, { spaces: 2 });
-  const trained = await trainOmniBrain();
+  const trained = await trainOmniBrain({ includeVault: false });
   try { trackAction('KNOWLEDGE_LEARNED', 'training_data.json', 'Added ' + added + ' deterministic variants for ' + intent); } catch (_) {}
   return { added: true, count: added, trained };
 }
