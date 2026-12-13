@@ -103,6 +103,12 @@ async function evolve() {
     const old = fs.readFileSync(CONFIG_FILE);
     const backup = path.join(BACKUP_DIR, 'semantic_config.' + Date.now() + '.bak');
     fs.writeFileSync(backup, old);
+    const backups = fs.readdirSync(BACKUP_DIR)
+      .filter(name => /^semantic_config\.\d+\.bak$/.test(name))
+      .sort().reverse();
+    for (const stale of backups.slice(30)) {
+      try { fs.unlinkSync(path.join(BACKUP_DIR, stale)); } catch (_) {}
+    }
   }
   atomicWrite(CONFIG_FILE, config);
 
