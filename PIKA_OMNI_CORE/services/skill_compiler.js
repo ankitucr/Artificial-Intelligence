@@ -1,49 +1,83 @@
 'use strict';
-// Generates deterministic, reviewed skill templates from learned repository categories.
-// Third-party source is never copied into generated modules or executed.
 const fs=require('fs-extra');
 const path=require('path');
 const DIR=path.join(__dirname,'../data/generated_skills');
+// Only these reviewed templates may become executable modules. Repo contents remain data.
 const TEMPLATES={
- research_ast_analysis:String.raw\`'use strict';
-const acorn=require('acorn');
-function run(input={}){const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};try{const ast=acorn.parse(source,{ecmaVersion:'latest',sourceType:'unambiguous',allowHashBang:true});const functions=[];function walk(n){if(!n||typeof n!=='object')return;if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(n.type))functions.push({name:n.id?.name||'anonymous',kind:n.type,async:!!n.async,start:n.start,end:n.end});for(const[k,v]of Object.entries(n)){if(k==='start'||k==='end'||k==='loc')continue;if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')walk(v);}}walk(ast);return{success:true,result:{statements:ast.body.length,functionCount:functions.length,functions:functions.slice(0,200)}};}catch(e){return{success:false,error:e.message};}}
-module.exports={id:'research_ast_analysis',name:'AST Analysis',run};\`,
- research_validation:String.raw\`'use strict';
-const acorn=require('acorn');
-function run(input={}){const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};const language=String(input.language||'javascript').toLowerCase();if(!['javascript','js','mjs','cjs'].includes(language))return{success:false,error:'Current generated validator supports JavaScript only'};try{acorn.parse(source,{ecmaVersion:'latest',sourceType:'unambiguous',allowHashBang:true});return{success:true,result:{valid:true,language:'javascript',characters:source.length}};}catch(e){return{success:true,result:{valid:false,line:e.loc?.line||null,column:e.loc?.column||null,error:e.message}};}}
-module.exports={id:'research_validation',name:'Syntax Validation',run};\`,
- research_code_evolution:String.raw\`'use strict';
-const crypto=require('crypto'),acorn=require('acorn');
-function hash(s){return crypto.createHash('sha256').update(s).digest('hex');}
-function run(input={}){const before=String(input.before||''),after=String(input.after||'');if(!before||!after)return{success:false,error:'input.before and input.after are required'};let valid=true,error=null;try{acorn.parse(after,{ecmaVersion:'latest',sourceType:'unambiguous'});}catch(e){valid=false;error=e.message;}const a=before.split(/\\r?\\n/),b=after.split(/\\r?\\n/);let common=0;const set=new Set(a);for(const line of b)if(set.has(line))common++;return{success:true,result:{candidateSyntaxValid:valid,syntaxError:error,beforeHash:hash(before),afterHash:hash(after),beforeLines:a.length,afterLines:b.length,estimatedAdded:Math.max(0,b.length-common),estimatedRemoved:Math.max(0,a.length-common),sourceMutationApplied:false}};}
-module.exports={id:'research_code_evolution',name:'Code Evolution Review',run};\`,
- research_continual_learning:String.raw\`'use strict';
-const STOP=new Set('the and for with from this that have into your their then when what where which a an is are was were to of in on by or be as at it'.split(' '));
-function run(input={}){const rows=Array.isArray(input.records)?input.records:[];const counts={};const unique=new Map();for(const row of rows){const text=String(typeof row==='string'?row:row?.text||row?.prompt||'').toLowerCase();if(!text)continue;unique.set(text,row);for(const word of text.replace(/[^\\p{L}\\p{N}_]+/gu,' ').split(/\\s+/)){if(word.length>2&&!STOP.has(word))counts[word]=(counts[word]||0)+1;}}const concepts=Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,50).map(([term,count])=>({term,count}));return{success:true,result:{records:rows.length,uniqueExamples:unique.size,concepts,updatesApplied:false}};}
-module.exports={id:'research_continual_learning',name:'Continual Learning Analysis',run};\`,
- research_repository_research:String.raw\`'use strict';
-function run(input={}){const sources=Array.isArray(input.sources)?input.sources:[];const query=String(input.query||'').toLowerCase();const tags=Array.isArray(input.tags)?input.tags.map(x=>String(x).toLowerCase()):[];const selected=sources.filter(s=>!query||((s.repo+' '+s.file+' '+s.url).toLowerCase().includes(query))||tags.some(t=>(s.tags||[]).includes(t))).slice(0,100);return{success:true,result:{indexedSources:sources.length,matched:selected.length,sources:selected}};}
-module.exports={id:'research_repository_research',name:'Repository Research',run};\`,
- research_performance:String.raw\`'use strict';
-const acorn=require('acorn');
-function run(input={}){const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};let ast;try{ast=acorn.parse(source,{ecmaVersion:'latest',sourceType:'unambiguous'});}catch(e){return{success:false,error:'Cannot inspect invalid JavaScript: '+e.message};}const metrics={functions:0,loops:0,awaits:0,synchronousFileCalls:0,nestedFunctionDepth:0};function walk(n,depth=0){if(!n||typeof n!=='object')return;let next=depth;if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(n.type)){metrics.functions++;next=depth+1;metrics.nestedFunctionDepth=Math.max(metrics.nestedFunctionDepth,next);}if(['ForStatement','ForInStatement','ForOfStatement','WhileStatement','DoWhileStatement'].includes(n.type))metrics.loops++;if(n.type==='AwaitExpression')metrics.awaits++;if(n.type==='CallExpression'&&n.callee?.object?.name==='fs'&&/readFileSync|readdirSync|statSync/.test(n.callee.property?.name||''))metrics.synchronousFileCalls++;for(const[k,v]of Object.entries(n)){if(k==='start'||k==='end'||k==='loc')continue;if(Array.isArray(v))v.forEach(x=>walk(x,next));else if(v&&typeof v==='object')walk(v,next);}}walk(ast);return{success:true,result:metrics};}
-module.exports={id:'research_performance',name:'Static Performance Review',run};\`
+ research_ast_analysis:[
+  "'use strict';",
+  "const acorn=require('acorn');",
+  "function run(input={}){",
+  " const source=String(input.source||'');",
+  " if(!source)return{success:false,error:'input.source is required'};",
+  " try{",
+  "  const ast=acorn.parse(source,{ecmaVersion:'latest',sourceType:'unambiguous',allowHashBang:true});",
+  "  const functions=[];",
+  "  function walk(n){if(!n||typeof n!=='object')return;if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(n.type))functions.push({name:n.id?.name||'anonymous',kind:n.type,async:!!n.async,start:n.start,end:n.end});for(const[k,v]of Object.entries(n)){if(k==='start'||k==='end'||k==='loc')continue;if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')walk(v);}}",
+  "  walk(ast);return{success:true,result:{statements:ast.body.length,functionCount:functions.length,functions:functions.slice(0,200)}};",
+  " }catch(e){return{success:false,error:e.message};}",
+  "}",
+  "module.exports={id:'research_ast_analysis',name:'AST Analysis',run};"
+ ].join('\n'),
+ research_validation:[
+  "'use strict';",
+  "const acorn=require('acorn');",
+  "function run(input={}){",
+  " const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};",
+  " const language=String(input.language||'javascript').toLowerCase();if(!['javascript','js','mjs','cjs'].includes(language))return{success:false,error:'Current generated validator supports JavaScript only'};",
+  " try{acorn.parse(source,{ecmaVersion:'latest',sourceType:'unambiguous',allowHashBang:true});return{success:true,result:{valid:true,language:'javascript',characters:source.length}};}",
+  " catch(e){return{success:true,result:{valid:false,line:e.loc?.line||null,column:e.loc?.column||null,error:e.message}};}",
+  "}",
+  "module.exports={id:'research_validation',name:'Syntax Validation',run};"
+ ].join('\n'),
+ research_code_evolution:[
+  "'use strict';",
+  "const crypto=require('crypto'),acorn=require('acorn');",
+  "function hash(s){return crypto.createHash('sha256').update(s).digest('hex');}",
+  "function run(input={}){",
+  " const before=String(input.before||''),after=String(input.after||'');if(!before||!after)return{success:false,error:'input.before and input.after are required'};",
+  " let valid=true,error=null;try{acorn.parse(after,{ecmaVersion:'latest',sourceType:'unambiguous'});}catch(e){valid=false;error=e.message;}",
+  " const a=before.split(/\\r?\\n/),b=after.split(/\\r?\\n/);let common=0;const set=new Set(a);for(const line of b)if(set.has(line))common++;",
+  " return{success:true,result:{candidateSyntaxValid:valid,syntaxError:error,beforeHash:hash(before),afterHash:hash(after),beforeLines:a.length,afterLines:b.length,estimatedAdded:Math.max(0,b.length-common),estimatedRemoved:Math.max(0,a.length-common),sourceMutationApplied:false}};",
+  "}",
+  "module.exports={id:'research_code_evolution',name:'Code Evolution Review',run};"
+ ].join('\n'),
+ research_continual_learning:[
+  "'use strict';",
+  "const STOP=new Set('the and for with from this that have into your their then when what where which a an is are was were to of in on by or be as at it'.split(' '));",
+  "function run(input={}){",
+  " const rows=Array.isArray(input.records)?input.records:[],counts={},unique=new Map();",
+  " for(const row of rows){const text=String(typeof row==='string'?row:row?.text||row?.prompt||'').toLowerCase();if(!text)continue;unique.set(text,row);for(const word of text.replace(/[^\\p{L}\\p{N}_]+/gu,' ').split(/\\s+/)){if(word.length>2&&!STOP.has(word))counts[word]=(counts[word]||0)+1;}}",
+  " const concepts=Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,50).map(([term,count])=>({term,count}));",
+  " return{success:true,result:{records:rows.length,uniqueExamples:unique.size,concepts,updatesApplied:false}};",
+  "}",
+  "module.exports={id:'research_continual_learning',name:'Continual Learning Analysis',run};"
+ ].join('\n'),
+ research_repository_research:[
+  "'use strict';",
+  "function run(input={}){",
+  " const sources=Array.isArray(input.sources)?input.sources:[],query=String(input.query||'').toLowerCase(),tags=Array.isArray(input.tags)?input.tags.map(x=>String(x).toLowerCase()):[];",
+  " const selected=sources.filter(s=>!query||((s.repo+' '+s.file+' '+s.url).toLowerCase().includes(query))||tags.some(t=>(s.tags||[]).includes(t))).slice(0,100);",
+  " return{success:true,result:{indexedSources:sources.length,matched:selected.length,sources:selected}};",
+  "}",
+  "module.exports={id:'research_repository_research',name:'Repository Research',run};"
+ ].join('\n'),
+ research_performance:[
+  "'use strict';",
+  "const acorn=require('acorn');",
+  "function run(input={}){",
+  " const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};let ast;",
+  " try{ast=acorn.parse(source,{ecmaVersion:'latest',sourceType:'unambiguous'});}catch(e){return{success:false,error:'Cannot inspect invalid JavaScript: '+e.message};}",
+  " const metrics={functions:0,loops:0,awaits:0,synchronousFileCalls:0,nestedFunctionDepth:0};",
+  " function walk(n,depth=0){if(!n||typeof n!=='object')return;let next=depth;if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(n.type)){metrics.functions++;next=depth+1;metrics.nestedFunctionDepth=Math.max(metrics.nestedFunctionDepth,next);}if(['ForStatement','ForInStatement','ForOfStatement','WhileStatement','DoWhileStatement'].includes(n.type))metrics.loops++;if(n.type==='AwaitExpression')metrics.awaits++;if(n.type==='CallExpression'&&n.callee?.object?.name==='fs'&&/readFileSync|readdirSync|statSync/.test(n.callee.property?.name||''))metrics.synchronousFileCalls++;for(const[k,v]of Object.entries(n)){if(k==='start'||k==='end'||k==='loc')continue;if(Array.isArray(v))v.forEach(x=>walk(x,next));else if(v&&typeof v==='object')walk(v,next);}}",
+  " walk(ast);return{success:true,result:metrics};",
+  "}",
+  "module.exports={id:'research_performance',name:'Static Performance Review',run};"
+ ].join('\n')
 };
 async function compileSkillModules(registry){
- await fs.ensureDir(DIR);
- const ids=new Set((registry.skills||[]).map(s=>s.id));
- const generated=[];
- for(const [id,source] of Object.entries(TEMPLATES)){
-  if(!ids.has(id))continue;
-  const target=path.join(DIR,id+'.js');
-  const temp=target+'.tmp';
-  await fs.writeFile(temp,source,'utf8');
-  await fs.rename(temp,target);
-  generated.push({id,file:target,template_version:1});
- }
- const manifest={version:1,updated_at:new Date().toISOString(),modules:generated};
- await fs.writeJson(path.join(DIR,'manifest.json'),manifest,{spaces:2});
- return{count:generated.length,modules:generated};
+ await fs.ensureDir(DIR);const ids=new Set((registry.skills||[]).map(s=>s.id)),generated=[];
+ for(const [id,source]of Object.entries(TEMPLATES)){if(!ids.has(id))continue;const target=path.join(DIR,id+'.js'),temp=target+'.tmp';await fs.writeFile(temp,source,'utf8');await fs.rename(temp,target);generated.push({id,file:target,template_version:1});}
+ const manifest={version:1,updated_at:new Date().toISOString(),modules:generated};await fs.writeJson(path.join(DIR,'manifest.json'),manifest,{spaces:2});return{count:generated.length,modules:generated};
 }
-module.exports={compileSkillModules};
+module.exports={compileSkillModules,TEMPLATES};
