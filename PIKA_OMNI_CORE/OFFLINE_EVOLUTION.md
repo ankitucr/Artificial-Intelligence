@@ -2,31 +2,59 @@
 
 ## Runtime contract
 - No cloud LLM, local LLM, Ollama, Groq, SambaNova, OpenAI SDK or Whisper model is used by the active Omni Core runtime.
-- Answers use deterministic intent parsing, local memory retrieval, learned skill metadata and public factual search (DuckDuckGo/Wikipedia).
-- Public repository learning uses GitHub's unauthenticated public API. It is rate-limited by GitHub and therefore runs on a six-hour cadence by default.
-- Source repositories are treated as untrusted data. PIKA parses/indexes source structure and records links, hashes, function names and capability tags. It does not execute or blindly copy third-party code.
+- Answers use deterministic intent parsing, local memory retrieval, generated deterministic skills and public factual search.
+- Public repositories are inspected as untrusted data. PIKA parses and indexes source structure; it never executes or blindly copies downloaded code.
+- A separate persistent work queue prevents repository candidates from disappearing when a cycle stops or the process is restarted.
 
-## Learning loop
-1. Search public repositories for code evolution, continual learning, AST/static analysis, validation and performance patterns.
-2. Inspect a bounded number of relevant source files with Acorn (JavaScript) and lightweight text metadata for other languages.
-3. Compile findings into `data/skills_registry.json`; keep provenance URLs, hashes and function metadata.
-4. The skill runtime exposes deterministic local actions (AST inspection, syntax validation, repository study and research-pattern lookup).
-5. Semantic learning updates `semantic_config.json`; training data can build local Bayes/Logistic intent classifiers without synthetic model calls.
+## Repository learning loop
+1. Search one public GitHub topic page per cycle and rotate across eight topics and up to five pages per topic.
+2. Keep discovered repositories in `data/repo_learning_queue.json`.
+3. Process a small batch (default two repositories) per cycle; checkpoint after every successful repository.
+4. Inspect a bounded number of source files (default six per repository) using Acorn for JavaScript and metadata extraction for other supported source types.
+5. Save source references, hashes, tags and function metadata to `data/skills_registry.json`.
+6. If GitHub returns a rate-limit 403/429, stop API requests, save the queue and resume after the reset/backoff window. Search-endpoint throttling does not prevent processing already queued repositories.
+7. The server repeats the learning cycle every 15 minutes by default. Configure with `PIKA_LEARNING_INTERVAL_MINUTES`. This is continuous resumable work, not an unbounded tight loop.
+
+## Skill generation and execution
+- `services/skill_compiler.js` writes reviewed deterministic skill templates into `data/generated_skills/`.
+- Templates cover AST analysis, syntax validation, code-evolution review, continual-learning analysis, repository research and static performance review.
+- The code in public repositories is never embedded into executable skill files.
+- Use code fences in PIKA chat with requests such as `analyze this code`, `validate this code`, or `review performance`; the router dispatches them to the compiled skill modules.
+- Use `run skill research_continual_learning` to analyse recent local learning records.
+- Generated modules stay in the device's data directory and are recreated from the reviewed compiler templates when needed.
+
+## GitHub rate limits
+Anonymous public REST API access has a small per-IP request budget. PIKA therefore uses serial requests, one search page per cycle, a small repository batch, checkpointing and response-header-aware backoff. An optional personal token can be supplied locally as `GITHUB_TOKEN=...` in `.env`; it is never committed to GitHub. This token only authenticates public GitHub API requests and is not an LLM key.
 
 ## Evolution safety
-- Learning and skill catalog updates require no owner approval.
-- Arbitrary generated source mutation is disabled because there is no code-generation model and public code is untrusted.
-- Core source edits must be staged by a developer, validated, backed up and reversible. This prevents a bad downloaded pattern from corrupting the live Termux installation.
+- Learning, queue updates, skill compilation and skill execution require no owner approval.
+- Arbitrary downloaded code execution and automatic core source overwrites remain disabled.
+- Core changes must be validated, backed up and reversible. This stops a malformed or hostile public repository from corrupting the live Termux installation.
 
 ## Termux
 ```sh
-pkg update && pkg upgrade
+pkg update
 pkg install nodejs-lts git
-cd ~/Artificial-Intelligence/PIKA_OMNI_CORE
+cd ~/Artificial-Intelligence
+git switch pika-omni-offline-evolution
+git pull --ff-only origin pika-omni-offline-evolution
+cd PIKA_OMNI_CORE
 npm install
+npm run test:offline
 npm run learn:repos
-npm run check:offline
 npm start
 ```
 
-Run `npm run learn:repos` whenever you want an immediate study cycle. The server also starts the background loop at boot (six-hour interval). Data and skill registry are stored under `data/`.
+Check live learning state:
+```sh
+curl http://127.0.0.1:3000/api/learning-status
+tail -f data/repo_learning.log
+```
+
+Set a longer learning interval or batch sizes in `.env`, for example:
+```sh
+PIKA_LEARNING_INTERVAL_MINUTES=15
+PIKA_LEARNING_REPOS_PER_CYCLE=2
+PIKA_LEARNING_FILES_PER_REPO=6
+PIKA_LEARNING_VERBOSE=1
+```
