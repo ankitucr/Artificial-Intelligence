@@ -15,7 +15,8 @@
     "postinstall": "echo '\\n\\x1b[35m[SYSTEM] Pika AGI Neural Network Synchronized! Hardware Link Established.\\x1b[0m\\n'",
     "learn:repos": "node services/repo_learning_loop.js",
     "check:offline": "node -e \"require('./core/offline_cognition');require('./services/repo_learning_loop');require('./services/skill_compiler');require('./services/skill_runtime');console.log('offline modules loaded')\"",
-    "test:offline": "node --test tests/offline_learning.test.js"
+    "test:offline": "node --test tests/offline_learning.test.js",
+    "sync:termux": "bash ./termux-safe-sync.sh"
   },
   "keywords": [
     "AGI",
