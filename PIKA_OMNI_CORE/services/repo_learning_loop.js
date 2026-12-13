@@ -89,8 +89,9 @@ async function runLearningCycle(){
    try{
     const result=await getJson('https://api.github.com/search/repositories?q='+encodeURIComponent(topic+' in:name,description')+'&sort=updated&per_page=5');
     for(const repo of result.items||[]){
-     if(seen.has(repo.full_name))continue;
-     seen.add(repo.full_name);report.repositories++;
+     const revision=repo.full_name+'@'+(repo.updated_at||repo.pushed_at||repo.default_branch);
+     if(seen.has(revision))continue;
+     seen.add(revision);report.repositories++;
      try{findings.push(...await studyRepository(repo));}catch(e){report.errors.push(repo.full_name+': '+e.message);}
      if(report.repositories>=8)break;
     }
