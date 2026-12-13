@@ -2,7 +2,8 @@
 set -Eeuo pipefail
 
 TARGET_BRANCH="pika-omni-offline-evolution"
-CORE_DIR="$(cd "$(dirname "$0")" && pwd)"
+CORE_DIR="${PIKA_CORE_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+CORE_DIR="$(cd "$CORE_DIR" && pwd)"
 REPO_ROOT="$(git -C "$CORE_DIR" rev-parse --show-toplevel)"
 LOCAL_STATE="pika/data/learning_engine.json"
 
