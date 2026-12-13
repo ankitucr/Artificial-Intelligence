@@ -34,9 +34,9 @@ async function queueIntentExample(query,intents){
   const current=readJson(TRAINING_DATA_FILE,[]);const data=Array.isArray(current)?current:[];
   const seen=new Set(data.map(item=>String(item.text||'').toLowerCase()+'|'+item.intent));
   for(const item of list){const key=item.text+'|'+item.intent;if(!seen.has(key)){data.push(item);seen.add(key);}}
-  fs.writeFileSync(TRAINING_DATA_FILE,JSON.stringify(data,null,2));
+  fs.writeFileSync(TRAINING_DATA_FILE,JSON.stringify(data.slice(-10000),null,2));
   fs.writeFileSync(TRAINING_QUEUE_FILE,'[]');
-  localTrainer.trainOmniBrain().catch(error=>console.warn('[LOCAL TRAIN]',error.message));
+  localTrainer.trainOmniBrain({includeVault:false}).catch(error=>console.warn('[LOCAL TRAIN]',error.message));
  }else{fs.writeFileSync(TRAINING_QUEUE_FILE,JSON.stringify(list.slice(-500),null,2));}
 }
 async function getText(url,timeout){
