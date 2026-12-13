@@ -10,16 +10,16 @@
 1. Search one public GitHub topic page per cycle and rotate across eight topics and up to five pages per topic.
 2. Keep discovered repositories in `data/repo_learning_queue.json`.
 3. Process a small batch (default two repositories) per cycle; checkpoint after every successful repository.
-4. Inspect a bounded number of source files (default six per repository) using Acorn for JavaScript and metadata extraction for other supported source types.
+4. Inspect a bounded number of source files (default six per repository) using Acorn for JavaScript and a non-executing indentation-aware structure scanner for Python. Python scanning reports functions, classes and imports; it does not claim full Python syntax validation.
 5. Save source references, hashes, tags and function metadata to `data/skills_registry.json`.
 6. If GitHub returns a rate-limit 403/429, stop API requests, save the queue and resume after the reset/backoff window. Search-endpoint throttling does not prevent processing already queued repositories.
 7. The server repeats the learning cycle every 15 minutes by default. Configure with `PIKA_LEARNING_INTERVAL_MINUTES`. This is continuous resumable work, not an unbounded tight loop.
 
 ## Skill generation and execution
 - `services/skill_compiler.js` writes reviewed deterministic skill templates into `data/generated_skills/`.
-- Templates cover AST analysis, syntax validation, code-evolution review, continual-learning analysis, repository research and static performance review.
+- Seven reviewed templates cover JavaScript AST analysis, syntax validation, code-evolution review, continual-learning analysis, repository research, static performance review and Python structural analysis.
 - The code in public repositories is never embedded into executable skill files.
-- Use code fences in PIKA chat with requests such as `analyze this code`, `validate this code`, or `review performance`; the router dispatches them to the compiled skill modules.
+- Use code fences in PIKA chat with requests such as `analyze this code`, `validate this code`, `review performance`, or `analyze this Python code`; the router dispatches them to the compiled skill modules.
 - Use `run skill research_continual_learning` to analyse recent local learning records.
 - Generated modules stay in the device's data directory and are recreated from the reviewed compiler templates when needed.
 
