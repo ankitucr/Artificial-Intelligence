@@ -25,6 +25,10 @@ async function executeSkill(name,input={}){
    if(ext==='.js'||ext==='.cjs'||ext==='.mjs'){new Function(source);return {success:true,result:'JavaScript syntax parsed successfully'};}
    return {success:false,error:'Only JavaScript syntax validation is currently supported'};
   }
+  case 'repo-learning':
+  case 'research_repo_learning': {
+   const {runLearningCycle}=require('./repo_learning_loop');return {success:true,result:await runLearningCycle()};
+  }
   case 'repository-research':
   case 'research_repository_research':
   case 'code-evolution':
