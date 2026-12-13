@@ -1,36 +1,47 @@
 'use strict';
 
-// Compatibility facade: the continuous learner replaces LLM-backed code mutation.
-// Learning, indexing and skill registration run without owner approval.
-const learner = require('./code_learning_loop');
-
-let started = false;
+// Compatibility facade for the existing server boot sequence.
+// This loop continuously ingests public code, learns semantics and builds skills.
+const engine = require('../core/evolution_engine');
+let intervalHandle = null;
+let inFlight = false;
 let lastCycle = null;
 
 async function runAutoEvolution() {
-  lastCycle = await learner.runLearningCycle();
-  return lastCycle;
+  if (inFlight) return { status: 'busy', lastCycle };
+  inFlight = true;
+  try {
+    lastCycle = await engine.runEvolutionCycle();
+    return lastCycle;
+  } finally {
+    inFlight = false;
+  }
 }
 
 function startAutoEvolutionLoop(intervalMinutes) {
-  if (started) return true;
-  started = true;
-  learner.startCodeLearningLoop(intervalMinutes || 15);
-  console.log('[PIKA EVOLUTION] LLM-free code learning and skill synthesis enabled.');
-  return true;
+  if (intervalHandle) return intervalHandle;
+  const minutes = Math.max(5, Math.min(240, Number(intervalMinutes) || 15));
+  runAutoEvolution().catch(error => console.error('[PIKA EVOLUTION]', error.message));
+  intervalHandle = setInterval(() => {
+    runAutoEvolution().catch(error => console.error('[PIKA EVOLUTION]', error.message));
+  }, minutes * 60 * 1000);
+  if (typeof intervalHandle.unref === 'function') intervalHandle.unref();
+  console.log('[PIKA EVOLUTION] LLM-free semantic + public-code learning loop active every ' + minutes + ' minutes.');
+  return intervalHandle;
 }
 
 function stopAutoEvolutionLoop() {
-  learner.stopCodeLearningLoop();
-  started = false;
+  if (intervalHandle) clearInterval(intervalHandle);
+  intervalHandle = null;
 }
 
 function getEvolutionMetrics() {
   return {
-    mode: 'offline-code-learning',
-    loopStarted: started,
+    mode: 'offline-semantic-and-code-learning',
+    loopStarted: !!intervalHandle,
+    inFlight,
     lastCycle,
-    status: learner.getLearningStatus()
+    status: engine.runEvolutionCycle ? 'ready' : 'unavailable'
   };
 }
 
@@ -41,6 +52,6 @@ module.exports = {
   getEvolutionMetrics,
   getMutationLevel: () => 1,
   MUTATION_STRATEGIES: Object.freeze({
-    1: { name: 'OFFLINE_LEARNING', description: 'Repository study, code pattern extraction and declarative skill synthesis', weight: 1, focus: 'retrieval, validation, reusable skills' }
+    1: { name: 'OFFLINE_LEARNING', description: 'Semantic learning, public repository study and skill synthesis', weight: 1, focus: 'local retrieval, code patterns, test plans' }
   })
 };
