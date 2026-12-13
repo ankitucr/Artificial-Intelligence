@@ -107,7 +107,7 @@ async function runLearningCycle(){
  if(busy){log('SKIP','Learning cycle already running; duplicate trigger ignored.');return {skipped:true,reason:'cycle_busy'};}
  busy=true;
  const started=Date.now();
- const report={started_at:new Date().toISOString(),repositories:0,files:0,skills:0,errors:[]};
+ const report={started_at:new Date().toISOString(),repositories:0,repositories_found:0,already_indexed:0,files:0,skills:0,errors:[]};
  setStatus({status:'running',phase:'initializing',started_at:report.started_at,topic:null,repository:null,files_done:0,files_total:0,repositories_done:0,message:'Preparing public repository search'});
  log('CYCLE-START','Starting public repository learning cycle.');
  try{
@@ -120,17 +120,20 @@ async function runLearningCycle(){
    setStatus({phase:'github_search',topic,repository:null,message:'Searching topic '+(topicIndex+1)+'/'+TOPICS.length+': '+topic});
    log('SEARCH','Topic '+(topicIndex+1)+'/'+TOPICS.length+': '+topic);
    try{
-    const result=await getJson('https://api.github.com/search/repositories?q='+encodeURIComponent(topic+' in:name,description')+'&sort=updated&per_page=5');
+    const result=await getJson('https://api.github.com/search/repositories?q='+encodeURIComponent(topic+' in:name,description')+'&sort=updated&per_page=30');
     const repos=result.items||[];
-    log('SEARCH-RESULT','GitHub returned '+repos.length+' repositories for: '+topic);
+    report.repositories_found+=repos.length;
+    log('SEARCH-RESULT','GitHub returned '+repos.length+' candidates for: '+topic+' (up to 30; looking for unseen revisions)');
     for(const repo of repos){
      const revision=repo.full_name+'@'+(repo.updated_at||repo.pushed_at||repo.default_branch);
-     if(seen.has(revision)){if(VERBOSE)log('SKIP','Already indexed revision: '+revision);continue;}
-     seen.add(revision);
-     report.repositories++;
-     setStatus({phase:'studying_repository',repository:repo.full_name,repositories_done:report.repositories,message:'Studying '+repo.full_name});
-     try{findings.push(...await studyRepository(repo,report));}
-     catch(e){report.errors.push(repo.full_name+': '+e.message);log('REPO-ERROR',repo.full_name+' | '+e.message);}
+     if(seen.has(revision)){report.already_indexed++;if(VERBOSE)log('SKIP','Already indexed revision: '+revision);continue;}
+     setStatus({phase:'studying_repository',repository:repo.full_name,repositories_done:report.repositories+1,message:'Studying '+repo.full_name});
+     try{
+      const repoFindings=await studyRepository(repo,report);
+      findings.push(...repoFindings);
+      seen.add(revision); // Mark only after the repository tree was read successfully.
+      report.repositories++;
+     }catch(e){report.errors.push(repo.full_name+': '+e.message);log('REPO-ERROR',repo.full_name+' | '+e.message+' | will retry on a later cycle');}
      if(report.repositories>=8)break;
     }
    }catch(e){report.errors.push(topic+': '+e.message);log('SEARCH-ERROR',topic+' | '+e.message);}
@@ -145,7 +148,7 @@ async function runLearningCycle(){
   await fs.appendFile(LOG,JSON.stringify(report)+'\n');
   const status=report.errors.length?'completed_with_warnings':'completed';
   setStatus({status,phase:'idle',last_run:new Date().toISOString(),last_report:report,repository:null,message:'Cycle '+report.cycle+' completed'});
-  log('CYCLE-DONE','cycle='+report.cycle+' repos='+report.repositories+' files='+report.files+' skills='+report.skills+' errors='+report.errors.length+' duration='+report.duration_ms+'ms');
+  log('CYCLE-DONE','cycle='+report.cycle+' studied='+report.repositories+' candidates='+report.repositories_found+' already_indexed='+report.already_indexed+' files='+report.files+' skills='+report.skills+' errors='+report.errors.length+' duration='+report.duration_ms+'ms');
   return report;
  }catch(e){
   report.errors.push(e.message);report.duration_ms=Date.now()-started;
