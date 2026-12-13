@@ -26,7 +26,7 @@ async function registerSkill(skill) {
     triggers: [...new Set((skill.triggers || []).map(x => String(x).toLowerCase()).filter(Boolean))].slice(0,20),
     steps: (skill.steps || []).map(x => String(x).slice(0,300)).slice(0,12),
     source: String(skill.source || '').slice(0,500),
-    sourceHash: String(skill.sourceHash || ''),
+    sourceHash: String(skill.sourceHash || ''),\n    language: String(skill.language || '').slice(0,20),\n    codePattern: String(skill.codePattern || '').slice(0,2200),
     learnedAt: new Date().toISOString(), kind:'reference_recipe'
   };
   const index = list.findIndex(x => x.id === safe.id);
@@ -42,6 +42,6 @@ async function matchSkills(input, limit=4) {
 }
 async function skillContext(input) {
   const found = await matchSkills(input);
-  return { skills:found, text:found.map(s=>s.name+': '+(s.steps || []).join('; ')).join('\n') };
+  return { skills:found, text:found.map(s=>s.name+': '+(s.steps || []).join('; ')+(s.codePattern ? '\\nReference pattern (study only, never eval):\\n'+s.codePattern : '')).join('\n') };
 }
 module.exports = { BUILT_INS, readAll, registerSkill, matchSkills, skillContext };
