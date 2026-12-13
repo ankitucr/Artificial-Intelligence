@@ -16,9 +16,10 @@ git fetch origin "$TARGET_BRANCH"
 STASH_REF=""
 if [[ -n "$(git status --porcelain)" ]]; then
     echo "[PIKA SYNC] Local changes detected. Creating a safety stash (including untracked files)."
+    PREVIOUS_STASH="$(git rev-parse -q --verify refs/stash || true)"
     git stash push --include-untracked -m "PIKA Termux safe sync $(date +%Y%m%d-%H%M%S)"
     STASH_REF="$(git rev-parse -q --verify refs/stash || true)"
-    if [[ -z "$STASH_REF" ]]; then
+    if [[ -z "$STASH_REF" || "$STASH_REF" == "$PREVIOUS_STASH" ]]; then
         echo "[PIKA SYNC][ERROR] Could not verify the local safety stash. Stopping before branch update."
         exit 1
     fi
