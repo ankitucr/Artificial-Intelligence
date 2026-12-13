@@ -1,44 +1,49 @@
 'use strict';
-// Small deterministic skill executor. Skills are learned as capability recipes and source references.
+// Executes only PIKA-generated, deterministic skill templates. Never evals downloaded repository code.
 const fs=require('fs-extra');
 const path=require('path');
 const {inspectSource}=require('./repo_learning_loop');
 const DATA=path.join(__dirname,'../data');
+const GENERATED=path.join(DATA,'generated_skills');
 async function listSkills(){
  const registry=await fs.readJson(path.join(DATA,'skills_registry.json')).catch(()=>({skills:[]}));
- return registry.skills||[];
+ const skills=registry.skills||[];
+ return Promise.all(skills.map(async skill=>({...skill,compiled:await fs.pathExists(path.join(GENERATED,skill.id+'.js'))})));
 }
 async function executeSkill(name,input={}){
- const skills=await listSkills();
- const skill=skills.find(s=>s.id===name||s.name===name);
- if(!skill)return {success:false,error:'Skill not found'};
+ if(!/^[a-z0-9_]+$/i.test(String(name||'')))return{success:false,error:'Invalid skill identifier'};
+ const skills=await listSkills(),skill=skills.find(item=>item.id===name||item.name===name);
+ if(!skill)return{success:false,error:'Skill not found'};
+ const modulePath=path.join(GENERATED,skill.id+'.js');
+ if(await fs.pathExists(modulePath)){
+  try{
+   const normalized={...input};
+   if(normalized.file&&!normalized.source){
+    const file=path.resolve(String(normalized.file));
+    if(!/\\.(js|cjs|mjs|ts)$/.test(file))return{success:false,error:'Only JavaScript/TypeScript source files can be read by this skill'};
+    normalized.source=await fs.readFile(file,'utf8');
+   }
+   if(name==='research_repository_research'&&!normalized.sources){
+    const registry=await fs.readJson(path.join(DATA,'skills_registry.json')).catch(()=>({sources:[]}));
+    normalized.sources=registry.sources||[];
+   }
+   delete require.cache[require.resolve(modulePath)];
+   const compiled=require(modulePath);
+   if(typeof compiled.run!=='function')return{success:false,error:'Generated skill has no run() handler'};
+   return await compiled.run(normalized);
+  }catch(error){return{success:false,error:'Skill execution failed: '+error.message};}
+ }
  switch(name){
   case 'ast-analysis':
   case 'research_ast_analysis':{
-   const file=String(input.file||'');if(!file||!path.isAbsolute(file))return {success:false,error:'Provide an absolute local file path'};
-   const source=await fs.readFile(file,'utf8');return {success:true,result:inspectSource(path.basename(file),source)};
-  }
-  case 'validation':
-  case 'research_validation':{
-   const file=String(input.file||'');if(!file||!path.isAbsolute(file))return {success:false,error:'Provide an absolute local file path'};
-   const source=await fs.readFile(file,'utf8');const ext=path.extname(file);
-   if(ext==='.js'||ext==='.cjs'||ext==='.mjs'){new Function(source);return {success:true,result:'JavaScript syntax parsed successfully'};}
-   return {success:false,error:'Only JavaScript syntax validation is currently supported'};
+   if(!input.file||!path.isAbsolute(input.file))return{success:false,error:'Provide an absolute local file path'};
+   const source=await fs.readFile(input.file,'utf8');return{success:true,result:inspectSource(path.basename(input.file),source)};
   }
   case 'repo-learning':
-  case 'research_repo_learning': {
-   const {runLearningCycle}=require('./repo_learning_loop');return {success:true,result:await runLearningCycle()};
+  case 'research_repo_learning':{
+   const {runLearningCycle}=require('./repo_learning_loop');return{success:true,result:await runLearningCycle()};
   }
-  case 'repository-research':
-  case 'research_repository_research':
-  case 'code-evolution':
-  case 'research_code_evolution':
-  case 'continual-learning':
-  case 'research_continual_learning':
-  case 'performance':
-  case 'research_performance':
-   return {success:true,result:skill,source_links:skill.examples||[]};
-  default:return {success:false,error:'Skill is indexed for research; no safe local executor is registered yet',skill};
+  default:return{success:false,error:'Skill is indexed but has not yet been compiled',skill};
  }
 }
 module.exports={listSkills,executeSkill};
