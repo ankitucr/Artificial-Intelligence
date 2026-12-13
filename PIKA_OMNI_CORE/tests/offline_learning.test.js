@@ -1,8 +1,11 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
+const fs=require('fs-extra');
+const path=require('path');
 const {tokens,similarity}=require('../core/offline_cognition');
-const {inspectSource}=require('../services/repo_learning_loop');
+const {inspectSource,mergeCandidates,revisionOf}=require('../services/repo_learning_loop');
+const {compileSkillModules}=require('../services/skill_compiler');
 test('tokenizer normalizes Hinglish and code tokens',()=>{
  const got=tokens('PIKA code सीखो with Termux');
  assert.ok(got.includes('pika'));assert.ok(got.includes('code'));assert.ok(got.includes('termux'));
@@ -11,7 +14,7 @@ test('similarity ranks shared concepts',()=>{
  assert.ok(similarity('javascript AST parser','AST parser javascript')>0.8);
  assert.equal(similarity('banana mango','python socket'),0);
 });
-test('AST skill inspection extracts named functions without executing source',()=>{
+test('AST inspection extracts functions without executing source',()=>{
  const result=inspectSource('sample.js','function learn(){ return 1; } const scan = async () => true;');
  assert.equal(result.parseable,true);
  assert.ok(result.functions.some(x=>x.name==='learn'));
@@ -20,4 +23,29 @@ test('AST skill inspection extracts named functions without executing source',()
 test('invalid JavaScript is rejected by the source inspector',()=>{
  const result=inspectSource('broken.js','function ( {');
  assert.equal(result.parseable,false);
+});
+test('repository queue deduplicates revisions and preserves retry metadata',()=>{
+ const first={full_name:'example/project',default_branch:'main',updated_at:'2026-12-13T00:00:00Z'};
+ const revision=revisionOf(first);
+ const queue=mergeCandidates([], [first], new Set());
+ assert.equal(queue.length,1);
+ assert.equal(queue[0].revision,revision);
+ assert.equal(mergeCandidates(queue,[first],new Set()).length,1);
+ assert.equal(mergeCandidates(queue,[first],new Set([revision])).length,0);
+});
+test('compiler generates runnable deterministic local skill modules',async()=>{
+ const skills=['research_ast_analysis','research_validation','research_code_evolution','research_continual_learning','research_repository_research','research_performance'].map(id=>({id,name:id,examples:[]}));
+ const result=await compileSkillModules({skills});
+ assert.equal(result.count,6);
+ const dir=path.join(__dirname,'../data/generated_skills');
+ const astPath=path.join(dir,'research_ast_analysis.js');
+ const validatePath=path.join(dir,'research_validation.js');
+ assert.ok(await fs.pathExists(astPath));
+ delete require.cache[require.resolve(astPath)];
+ const ast=require(astPath).run({source:'function learn(){return 1;} const run=async()=>true;'});
+ assert.equal(ast.success,true);assert.equal(ast.result.functionCount,2);
+ delete require.cache[require.resolve(validatePath)];
+ const valid=require(validatePath).run({source:'function valid(){ return true; }'});
+ const invalid=require(validatePath).run({source:'function ( {'});
+ assert.equal(valid.result.valid,true);assert.equal(invalid.result.valid,false);
 });
