@@ -65,9 +65,26 @@ async function processMessage(userMessage,isAutonomous=false){
    const reply='Repository learning cycle: '+report.repositories+' repos, '+report.files+' source files, '+report.skills+' skill categories indexed. Errors: '+report.errors.length+'.';
    await persist(query,reply,analysis,'repo_learning');return reply;
   }
+  const codeBlocks=[...query.matchAll(/```(?:javascript|js|node|typescript|ts)?\s*([\s\S]*?)```/gi)].map(match=>match[1].trim()).filter(Boolean);
   const skillMatch=query.match(/(?:run|use|execute)\s+skill\s+([a-z0-9_-]+)/i);
-  if(skillMatch){
-   const result=await executeSkill(skillMatch[1],{});
+  let requestedSkill=skillMatch?skillMatch[1]:null;
+  if(!requestedSkill&&codeBlocks.length){
+   const lower=query.toLowerCase();
+   if(/validate|syntax|compile|check code/.test(lower))requestedSkill='research_validation';
+   else if(/performance|slow|optimi[sz]|heavy code/.test(lower))requestedSkill='research_performance';
+   else if(codeBlocks.length>=2&&/compare|diff|patch|before|after|evolution/.test(lower))requestedSkill='research_code_evolution';
+   else if(/analy[sz]e|inspect|structure|functions|code/.test(lower))requestedSkill='research_ast_analysis';
+  }
+  if(requestedSkill){
+   const skillInput={};
+   if(requestedSkill==='research_ast_analysis'||requestedSkill==='research_validation'||requestedSkill==='research_performance')skillInput.source=codeBlocks[0]||'';
+   if(requestedSkill==='research_code_evolution'){skillInput.before=codeBlocks[0]||'';skillInput.after=codeBlocks[1]||'';}
+   if(requestedSkill==='research_repository_research')skillInput.query=query.replace(/(?:run|use|execute)\s+skill\s+[a-z0-9_-]+/i,'').trim();
+   if(requestedSkill==='research_continual_learning'){
+    const raw=await fs.readFile(VAULT,'utf8').catch(()=> '');
+    skillInput.records=raw.split('\n').filter(Boolean).slice(-1000).map(line=>{try{return JSON.parse(line);}catch(_){return null;}}).filter(Boolean);
+   }
+   const result=await executeSkill(requestedSkill,skillInput);
    const reply=result.success?JSON.stringify(result.result,null,2):'Skill execution unavailable: '+result.error;
    await persist(query,reply,analysis,'skill_runtime');return reply;
   }
