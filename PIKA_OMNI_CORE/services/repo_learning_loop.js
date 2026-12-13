@@ -1,172 +1,37 @@
 'use strict';
-// Continuous public-repository study loop for Termux.
-// Public code is inspected as untrusted data; it is never executed or copied blindly.
-const fs=require('fs-extra');
-const path=require('path');
-const crypto=require('crypto');
-const acorn=require('acorn');
-const DATA=path.join(__dirname,'../data');
-const REGISTRY=path.join(DATA,'skills_registry.json');
-const STATE=path.join(DATA,'repo_learning_state.json');
-const LOG=path.join(DATA,'repo_learning.jsonl');
-const TEXT_LOG=path.join(DATA,'repo_learning.log');
-const TOPICS=['autonomous code evolution','self improving software','static analysis javascript','repository mining code intelligence','continual learning software agents'];
-const DENY=/\.env|secret|token|credential|private|key\.pem|id_rsa/i;
-const headers={'User-Agent':'PIKA-Omni-Core/3.1','Accept':'application/vnd.github+json'};
-const VERBOSE=process.env.PIKA_LEARNING_VERBOSE!=='0';
+const fs=require('fs-extra'),path=require('path'),crypto=require('crypto'),acorn=require('acorn');
+const {compileSkillModules}=require('./skill_compiler');
+const DATA=path.join(__dirname,'../data'),REGISTRY=path.join(DATA,'skills_registry.json'),STATE=path.join(DATA,'repo_learning_state.json'),QUEUE=path.join(DATA,'repo_learning_queue.json'),LOG=path.join(DATA,'repo_learning.jsonl'),TEXT_LOG=path.join(DATA,'repo_learning.log');
+const TOPICS=['autonomous code evolution','self improving software','static analysis javascript','repository mining code intelligence','continual learning software agents','program synthesis testing','software agent memory planning','incremental learning algorithms'];
+const DENY=/\.env|secret|token|credential|private|key\.pem|id_rsa/i,VERBOSE=process.env.PIKA_LEARNING_VERBOSE!=='0';
+const MAX_REPOS=Math.max(1,Math.min(4,Number(process.env.PIKA_LEARNING_REPOS_PER_CYCLE||2))),MAX_FILES=Math.max(1,Math.min(8,Number(process.env.PIKA_LEARNING_FILES_PER_REPO||6))),INTERVAL_MINUTES=Math.max(5,Number(process.env.PIKA_LEARNING_INTERVAL_MINUTES||15)),TOKEN=(process.env.GITHUB_TOKEN||'').trim();
 let busy=false;
-let runtimeStatus={status:'idle',phase:'idle',started_at:null,updated_at:new Date().toISOString(),topic:null,repository:null,files_done:0,files_total:0,repositories_done:0,message:'Waiting for first cycle'};
-function log(level,message){
- const stamp=new Date().toISOString().slice(11,19);
- const line='[PIKA LEARN]['+stamp+']['+level+'] '+message;
- console.log(line);
- fs.ensureDir(DATA).then(()=>fs.appendFile(TEXT_LOG,line+'\n')).catch(()=>{});
-}
+let runtimeStatus={status:'idle',phase:'idle',started_at:null,updated_at:new Date().toISOString(),topic:null,repository:null,files_done:0,files_total:0,repositories_done:0,queue_pending:0,blocked_until:null,message:'Waiting for first cycle'};
+class GitHubRateLimitError extends Error{constructor(message,retryAt,details={}){super(message);this.name='GitHubRateLimitError';this.retryAt=retryAt;this.details=details;}}
+const headers={'User-Agent':'PIKA-Omni-Core/4.0','Accept':'application/vnd.github+json'};if(TOKEN)headers.Authorization='Bearer '+TOKEN;
+function log(level,message){const line='[PIKA LEARN]['+new Date().toISOString().slice(11,19)+']['+level+'] '+message;console.log(line);fs.ensureDir(DATA).then(()=>fs.appendFile(TEXT_LOG,line+'\n')).catch(()=>{});}
 function setStatus(patch){runtimeStatus={...runtimeStatus,...patch,updated_at:new Date().toISOString()};}
-async function getJson(url){
- const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),10000);
- try{const r=await fetch(url,{headers,signal:controller.signal});if(!r.ok)throw new Error('GitHub HTTP '+r.status);return await r.json();}
- finally{clearTimeout(timer);}
-}
-async function getText(url){
- const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),10000);
- try{const r=await fetch(url,{headers:{'User-Agent':'PIKA-Omni-Core/3.1'},signal:controller.signal});if(!r.ok)throw new Error('HTTP '+r.status);return (await r.text()).slice(0,180000);}
- finally{clearTimeout(timer);}
-}
-function classify(name,source){
- const s=(name+' '+source.slice(0,12000)).toLowerCase();
- const tags=[];
- if(/evolv|mutat|self.?improv|patch/.test(s))tags.push('code-evolution');
- if(/learn|train|feedback|continual|dataset/.test(s))tags.push('continual-learning');
- if(/ast|parser|acorn|babel|syntax/.test(s))tags.push('ast-analysis');
- if(/test|assert|coverage|regression/.test(s))tags.push('validation');
- if(/search|crawl|github|repository|index/.test(s))tags.push('repository-research');
- if(/cache|queue|worker|async|stream/.test(s))tags.push('performance');
- return [...new Set(tags)];
-}
-function inspectSource(file,source){
- let ast;
- try{ast=acorn.parse(source,{ecmaVersion:'latest',sourceType:'unambiguous',allowHashBang:true});}
- catch(e){return {file,parseable:false,error:e.message,tags:classify(file,source)};}
- const functions=[];
- function walk(node){
-  if(!node||typeof node!=='object')return;
-  if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(node.type)){
-   functions.push({name:node.id?.name||'anonymous',kind:node.type,async:!!node.async,start:node.start,end:node.end,lines:source.slice(0,node.start).split('\n').length});
-  }
-  for(const [k,v] of Object.entries(node)){if(k==='start'||k==='end'||k==='loc')continue;if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')walk(v);}
- }
- walk(ast);
- return {file,parseable:true,functions:functions.slice(0,120),tags:classify(file,source),hash:crypto.createHash('sha256').update(source).digest('hex')};
-}
+function retryAtFromHeaders(response,now=Date.now()){const retry=Number(response.headers.get('retry-after')||0),remaining=response.headers.get('x-ratelimit-remaining'),reset=Number(response.headers.get('x-ratelimit-reset')||0);if(retry>0)return now+retry*1000+1500;if(remaining==='0'&&reset>0)return Math.max(now+60000,reset*1000+2000);return now+60000;}
+async function getJson(url){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);try{const response=await fetch(url,{headers,signal:controller.signal});if(!response.ok){const body=await response.text().catch(()=>'');let message=body;try{message=JSON.parse(body).message||body;}catch(_){}const isRate=[403,429].includes(response.status)&&(/rate limit|secondary rate|abuse|temporarily blocked/i.test(message)||response.headers.get('x-ratelimit-remaining')==='0'||response.status===429);if(isRate)throw new GitHubRateLimitError('GitHub '+response.status+' rate limit: '+String(message).slice(0,240),retryAtFromHeaders(response),{status:response.status,remaining:response.headers.get('x-ratelimit-remaining'),reset:response.headers.get('x-ratelimit-reset'),retryAfter:response.headers.get('retry-after')});throw new Error('GitHub HTTP '+response.status+': '+String(message).slice(0,240));}return await response.json();}finally{clearTimeout(timer);}}
+async function getText(url){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);try{const response=await fetch(url,{headers:{'User-Agent':'PIKA-Omni-Core/4.0'},signal:controller.signal});if(!response.ok)throw new Error('Source HTTP '+response.status);return(await response.text()).slice(0,180000);}finally{clearTimeout(timer);}}
+function classify(name,source){const value=(name+' '+source.slice(0,16000)).toLowerCase(),tags=[];if(/evolv|mutat|self.?improv|patch|rollback/.test(value))tags.push('code-evolution');if(/learn|train|feedback|continual|dataset|incremental/.test(value))tags.push('continual-learning');if(/ast|parser|acorn|babel|syntax/.test(value))tags.push('ast-analysis');if(/test|assert|coverage|regression|validation/.test(value))tags.push('validation');if(/search|crawl|github|repository|index/.test(value))tags.push('repository-research');if(/cache|queue|worker|async|stream|performance/.test(value))tags.push('performance');return [...new Set(tags)];}
+function inspectSource(file,source){let ast;try{ast=acorn.parse(source,{ecmaVersion:'latest',sourceType:'unambiguous',allowHashBang:true});}catch(error){return{file,parseable:false,error:error.message,tags:classify(file,source)};}const functions=[];function walk(node){if(!node||typeof node!=='object')return;if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(node.type))functions.push({name:node.id?.name||'anonymous',kind:node.type,async:!!node.async,start:node.start,end:node.end,lines:source.slice(0,node.start).split('\n').length});for(const[key,value]of Object.entries(node)){if(key==='start'||key==='end'||key==='loc')continue;if(Array.isArray(value))value.forEach(walk);else if(value&&typeof value==='object')walk(value);}}walk(ast);return{file,parseable:true,functions:functions.slice(0,120),tags:classify(file,source),hash:crypto.createHash('sha256').update(source).digest('hex')};}
+function revisionOf(repo){return repo.full_name+'@'+(repo.pushed_at||repo.updated_at||repo.default_branch);}
+function mergeCandidates(queue,repos,seen){const map=new Map((queue||[]).map(item=>[item.revision,item]));for(const repo of repos||[]){if(!repo.full_name||!repo.default_branch)continue;const revision=revisionOf(repo);if(seen.has(revision)||map.has(revision))continue;map.set(revision,{full_name:repo.full_name,default_branch:repo.default_branch,revision,html_url:repo.html_url||'https://github.com/'+repo.full_name,pushed_at:repo.pushed_at||repo.updated_at||null,language:repo.language||null,queued_at:new Date().toISOString(),attempts:0});}return[...map.values()];}
+async function loadQueue(){return await fs.readJson(QUEUE).catch(()=>({pending:[],updated_at:null}));}
+async function saveQueue(queue){await fs.writeJson(QUEUE,{pending:queue,updated_at:new Date().toISOString()},{spaces:2});setStatus({queue_pending:queue.length});}
+async function loadState(){return await fs.readJson(STATE).catch(()=>({seen:[],cycle:0,topic_cursor:0,topic_pages:{},blocked_until:null}));}
+async function saveState(state){state.updated_at=new Date().toISOString();await fs.writeJson(STATE,state,{spaces:2});}
 async function readRegistry(){return await fs.readJson(REGISTRY).catch(()=>({version:1,skills:[],sources:[]}));}
-async function studyRepository(repo,report){
- const full=repo.full_name;
- setStatus({phase:'repository_tree',repository:full,message:'Reading repository tree: '+full});
- log('REPO','Opening '+full+' | branch='+repo.default_branch);
- const tree=await getJson('https://api.github.com/repos/'+full+'/git/trees/'+encodeURIComponent(repo.default_branch)+'?recursive=1');
- const candidates=(tree.tree||[]).filter(x=>x.type==='blob'&&/\.(js|cjs|mjs|py|ts)$/.test(x.path)&&/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory)/i.test(x.path)&&!DENY.test(x.path)).slice(0,12);
- log('TREE',full+' | source candidates='+candidates.length+' | tree truncated='+(!!tree.truncated));
- const findings=[];
- let fileIndex=0;
- for(const file of candidates){
-  fileIndex++;
-  setStatus({phase:'reading_source',repository:full,files_done:fileIndex,files_total:candidates.length,message:'Reading '+file.path});
-  try{
-   const raw=await getText('https://raw.githubusercontent.com/'+full+'/'+repo.default_branch+'/'+file.path);
-   const inspected=/\.(js|cjs|mjs)$/.test(file.path)?inspectSource(file.path,raw):{file:file.path,parseable:null,functions:[],tags:classify(file.path,raw),hash:crypto.createHash('sha256').update(raw).digest('hex')};
-   findings.push({repo:full,url:'https://github.com/'+full+'/blob/'+repo.default_branch+'/'+file.path,...inspected,summary:'Source structure and engineering patterns indexed; third-party code is not executed or copied.'});
-   report.files++;
-   if(VERBOSE)log('FILE',fileIndex+'/'+candidates.length+' '+full+'/'+file.path+' | tags='+(inspected.tags||[]).join(',')+' | functions='+(inspected.functions||[]).length);
-  }catch(e){
-   report.errors.push(full+'/'+file.path+': '+e.message);
-   log('FILE-WARN',full+'/'+file.path+' | '+e.message);
-  }
- }
- log('REPO-DONE',full+' | parsed/indexed='+fileIndex+' | findings='+findings.length);
- return findings;
-}
-function compileSkills(findings,registry){
- const map=new Map((registry.skills||[]).map(s=>[s.id,s]));
- for(const f of findings){
-  if(!f.tags||!f.tags.length)continue;
-  for(const tag of f.tags){
-   const id='research_'+tag.replace(/[^a-z0-9]+/g,'_');
-   const old=map.get(id)||{id,name:tag.replace(/-/g,' '),uses:0,examples:[]};
-   old.uses++;old.updated_at=new Date().toISOString();
-   old.examples=[...old.examples.filter(x=>x.hash!==f.hash),{repo:f.repo,file:f.file,url:f.url,hash:f.hash,functions:(f.functions||[]).slice(0,15).map(x=>x.name)}].slice(-20);
-   old.capability=tag==='ast-analysis'?'Parse JavaScript and index function structure':tag==='validation'?'Identify test and regression-validation patterns':tag==='code-evolution'?'Study versioned patch and rollback architectures':tag==='continual-learning'?'Study feedback, dataset and incremental-learning patterns':tag==='performance'?'Study caching, queues and non-blocking execution':'Discover and index public source repositories';
-   map.set(id,old);
-  }
- }
- registry.skills=[...map.values()];
- registry.sources=[...(registry.sources||[]),...findings.filter(f=>f.url).map(f=>({repo:f.repo,file:f.file,url:f.url,hash:f.hash,studied_at:new Date().toISOString()}))].slice(-500);
- return registry;
-}
-async function runLearningCycle(){
- if(busy){log('SKIP','Learning cycle already running; duplicate trigger ignored.');return {skipped:true,reason:'cycle_busy'};}
- busy=true;
- const started=Date.now();
- const report={started_at:new Date().toISOString(),repositories:0,repositories_found:0,already_indexed:0,files:0,skills:0,errors:[]};
- setStatus({status:'running',phase:'initializing',started_at:report.started_at,topic:null,repository:null,files_done:0,files_total:0,repositories_done:0,message:'Preparing public repository search'});
- log('CYCLE-START','Starting public repository learning cycle.');
- try{
-  await fs.ensureDir(DATA);
-  const state=await fs.readJson(STATE).catch(()=>({seen:[],cycle:0}));
-  const seen=new Set(state.seen||[]);
-  const findings=[];
-  for(let topicIndex=0;topicIndex<TOPICS.length;topicIndex++){
-   const topic=TOPICS[topicIndex];
-   setStatus({phase:'github_search',topic,repository:null,message:'Searching topic '+(topicIndex+1)+'/'+TOPICS.length+': '+topic});
-   log('SEARCH','Topic '+(topicIndex+1)+'/'+TOPICS.length+': '+topic);
-   try{
-    const result=await getJson('https://api.github.com/search/repositories?q='+encodeURIComponent(topic+' in:name,description')+'&sort=updated&per_page=30');
-    const repos=result.items||[];
-    report.repositories_found+=repos.length;
-    log('SEARCH-RESULT','GitHub returned '+repos.length+' candidates for: '+topic+' (up to 30; looking for unseen revisions)');
-    for(const repo of repos){
-     const revision=repo.full_name+'@'+(repo.updated_at||repo.pushed_at||repo.default_branch);
-     if(seen.has(revision)){report.already_indexed++;if(VERBOSE)log('SKIP','Already indexed revision: '+revision);continue;}
-     setStatus({phase:'studying_repository',repository:repo.full_name,repositories_done:report.repositories+1,message:'Studying '+repo.full_name});
-     try{
-      const repoFindings=await studyRepository(repo,report);
-      findings.push(...repoFindings);
-      seen.add(revision); // Mark only after the repository tree was read successfully.
-      report.repositories++;
-     }catch(e){report.errors.push(repo.full_name+': '+e.message);log('REPO-ERROR',repo.full_name+' | '+e.message+' | will retry on a later cycle');}
-     if(report.repositories>=8)break;
-    }
-   }catch(e){report.errors.push(topic+': '+e.message);log('SEARCH-ERROR',topic+' | '+e.message);}
-   if(report.repositories>=8)break;
-  }
-  setStatus({phase:'compiling_skills',repository:null,message:'Compiling skill registry from '+findings.length+' source findings'});
-  log('SKILLS','Compiling skill categories from '+findings.length+' findings.');
-  const registry=compileSkills(findings,await readRegistry());
-  report.files=report.files;report.skills=registry.skills.length;report.cycle=(state.cycle||0)+1;report.duration_ms=Date.now()-started;
-  await fs.writeJson(REGISTRY,registry,{spaces:2});
-  await fs.writeJson(STATE,{cycle:report.cycle,seen:[...seen].slice(-1000),last_run:new Date().toISOString(),last_report:report},{spaces:2});
-  await fs.appendFile(LOG,JSON.stringify(report)+'\n');
-  const status=report.errors.length?'completed_with_warnings':'completed';
-  setStatus({status,phase:'idle',last_run:new Date().toISOString(),last_report:report,repository:null,message:'Cycle '+report.cycle+' completed'});
-  log('CYCLE-DONE','cycle='+report.cycle+' studied='+report.repositories+' candidates='+report.repositories_found+' already_indexed='+report.already_indexed+' files='+report.files+' skills='+report.skills+' errors='+report.errors.length+' duration='+report.duration_ms+'ms');
-  return report;
- }catch(e){
-  report.errors.push(e.message);report.duration_ms=Date.now()-started;
-  setStatus({status:'failed',phase:'error',last_error:e.message,message:'Cycle failed: '+e.message});
-  log('CYCLE-FAIL',e.stack||e.message);
-  throw e;
- }finally{busy=false;}
-}
-function startRepoLearningLoop(options={}){
- const interval=Math.max(30,Number(options.intervalMinutes||360))*60*1000;
- if(global.__pikaRepoLearningTimer){log('SCHEDULER','Already registered.');return global.__pikaRepoLearningTimer;}
- log('SCHEDULER','Registered. First cycle in 3 seconds; repeat interval='+Math.round(interval/60000)+' minutes.');
- const timer=setInterval(()=>runLearningCycle().catch(e=>log('TIMER-ERROR',e.message)),interval);
- if(timer.unref)timer.unref();
- global.__pikaRepoLearningTimer=timer;
- setTimeout(()=>{log('SCHEDULER','Starting initial boot cycle now.');runLearningCycle().catch(e=>log('BOOT-ERROR',e.message));},3000);
- return timer;
-}
-function getLearningStatus(){return {...runtimeStatus,running:busy};}
-module.exports={runLearningCycle,startRepoLearningLoop,inspectSource,getLearningStatus};
+async function studyRepository(repo,report){const full=repo.full_name;setStatus({phase:'repository_tree',repository:full,files_done:0,files_total:0,message:'Reading repository tree: '+full});log('REPO','Opening '+full+' | branch='+repo.default_branch);const tree=await getJson('https://api.github.com/repos/'+full+'/git/trees/'+encodeURIComponent(repo.default_branch)+'?recursive=1');const candidates=(tree.tree||[]).filter(item=>item.type==='blob'&&/\.(js|cjs|mjs|py|ts)$/.test(item.path)&&/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory|plan|search)/i.test(item.path)&&!DENY.test(item.path)).slice(0,MAX_FILES);setStatus({phase:'reading_source',repository:full,files_total:candidates.length,files_done:0,message:'Found '+candidates.length+' relevant source files'});log('TREE',full+' | candidates='+candidates.length+' | truncated='+(!!tree.truncated));const findings=[];for(let index=0;index<candidates.length;index++){const file=candidates[index];setStatus({phase:'reading_source',repository:full,files_done:index+1,files_total:candidates.length,message:'Reading '+file.path});try{const source=await getText('https://raw.githubusercontent.com/'+full+'/'+repo.default_branch+'/'+file.path);const details=/\.(js|cjs|mjs)$/.test(file.path)?inspectSource(file.path,source):{file:file.path,parseable:null,functions:[],tags:classify(file.path,source),hash:crypto.createHash('sha256').update(source).digest('hex')};findings.push({repo:full,url:'https://github.com/'+full+'/blob/'+repo.default_branch+'/'+file.path,...details,summary:'Source structure and engineering patterns indexed; third-party code is not executed or copied.'});report.files++;if(VERBOSE)log('FILE',(index+1)+'/'+candidates.length+' '+full+'/'+file.path+' | tags='+(details.tags||[]).join(',')+' | functions='+(details.functions||[]).length);}catch(error){report.errors.push(full+'/'+file.path+': '+error.message);log('FILE-WARN',full+'/'+file.path+' | '+error.message);}await new Promise(resolve=>setTimeout(resolve,150));}log('REPO-DONE',full+' | files='+candidates.length+' | findings='+findings.length);return findings;}
+function compileSkills(findings,registry){const map=new Map((registry.skills||[]).map(skill=>[skill.id,skill]));for(const finding of findings){if(!finding.tags||!finding.tags.length)continue;for(const tag of finding.tags){const id='research_'+tag.replace(/[^a-z0-9]+/g,'_'),current=map.get(id)||{id,name:tag.replace(/-/g,' '),uses:0,examples:[]},exists=(current.examples||[]).some(item=>item.hash===finding.hash);if(!exists)current.uses++;current.updated_at=new Date().toISOString();current.examples=[...(current.examples||[]).filter(item=>item.hash!==finding.hash),{repo:finding.repo,file:finding.file,url:finding.url,hash:finding.hash,functions:(finding.functions||[]).slice(0,15).map(fn=>fn.name)}].slice(-30);current.capability=tag==='ast-analysis'?'Parse JavaScript and index function structure':tag==='validation'?'Identify test and regression-validation patterns':tag==='code-evolution'?'Study versioned patch and rollback architectures':tag==='continual-learning'?'Study feedback, dataset and incremental-learning patterns':tag==='performance'?'Study caching, queues and non-blocking execution':'Discover and index public source repositories';map.set(id,current);}}registry.skills=[...map.values()];const byHash=new Map((registry.sources||[]).map(source=>[source.hash,source]));for(const finding of findings)if(finding.url)byHash.set(finding.hash,{repo:finding.repo,file:finding.file,url:finding.url,hash:finding.hash,studied_at:new Date().toISOString()});registry.sources=[...byHash.values()].slice(-1000);return registry;}
+async function pauseForRateLimit(error,queue,state,report){const until=Math.max(Date.now()+60000,error.retryAt||0);state.blocked_until=until;state.blocked_reason=error.message;report.paused=true;report.blocked_until=new Date(until).toISOString();await saveQueue(queue);await saveState(state);setStatus({status:'paused_rate_limit',phase:'waiting_for_github',blocked_until:report.blocked_until,message:'GitHub rate limit reached; queue saved and learning will resume automatically'});log('RATE-LIMIT','Requests paused until '+report.blocked_until+'; pending repositories='+queue.length+'. No queued work discarded.');}
+async function runLearningCycle(){if(busy){log('SKIP','Another learning cycle is already running.');return{skipped:true,reason:'cycle_busy'};}busy=true;const started=Date.now(),report={started_at:new Date().toISOString(),repositories:0,repositories_found:0,already_indexed:0,files:0,skills:0,skill_modules:0,errors:[]};let state,queue=[];try{await fs.ensureDir(DATA);state=await loadState();if(state.blocked_until&&Number(state.blocked_until)>Date.now()){const until=new Date(Number(state.blocked_until)).toISOString(),saved=await loadQueue();setStatus({status:'paused_rate_limit',phase:'waiting_for_github',blocked_until:until,queue_pending:saved.pending.length,message:'Waiting for GitHub rate limit reset'});log('RATE-LIMIT','Still paused until '+until+'. Work queue remains saved.');return{paused:true,blocked_until:until};}state.blocked_until=null;state.blocked_reason=null;const queueFile=await loadQueue();queue=Array.isArray(queueFile.pending)?queueFile.pending:[];const seen=new Set(state.seen||[]);setStatus({status:'running',phase:'initializing',started_at:report.started_at,topic:null,repository:null,files_done:0,files_total:0,queue_pending:queue.length,repositories_done:0,message:'Starting resumable learning cycle'});log('CYCLE-START','Queue='+queue.length+' | GitHub token='+(TOKEN?'configured':'not configured')+' | repo batch='+MAX_REPOS);
+if(queue.length<3){const topicIndex=(Number(state.topic_cursor)||0)%TOPICS.length,topic=TOPICS[topicIndex],pageMap=state.topic_pages||{},page=Math.max(1,Number(pageMap[topic]||1));setStatus({phase:'github_search',topic,repository:null,message:'Searching '+topic+' page '+page});log('SEARCH','Topic '+(topicIndex+1)+'/'+TOPICS.length+' page='+page+': '+topic);try{const url='https://api.github.com/search/repositories?q='+encodeURIComponent(topic+' in:name,description')+'&sort=updated&per_page=30&page='+page,result=await getJson(url),repos=result.items||[],before=queue.length;report.repositories_found=repos.length;queue=mergeCandidates(queue,repos,seen);report.already_indexed=Math.max(0,repos.length-(queue.length-before));pageMap[topic]=page>=5?1:page+1;state.topic_pages=pageMap;state.topic_cursor=(topicIndex+1)%TOPICS.length;await saveQueue(queue);await saveState(state);log('SEARCH-RESULT','Candidates='+repos.length+' new_queue='+(queue.length-before)+' already_seen='+report.already_indexed+' next_page='+pageMap[topic]);}catch(error){if(error instanceof GitHubRateLimitError){await pauseForRateLimit(error,queue,state,report);return report;}report.errors.push('search '+topic+': '+error.message);log('SEARCH-ERROR',error.message);}}else log('DISCOVERY','Queue has '+queue.length+' repositories; discovery deferred until queue falls below 3.');
+let registry=await readRegistry();for(let index=0;index<Math.min(MAX_REPOS,queue.length);index++){const repo=queue.shift();setStatus({phase:'studying_repository',repository:repo.full_name,repositories_done:report.repositories,queue_pending:queue.length,message:'Studying '+repo.full_name});log('QUEUE','Processing '+repo.full_name+' | remaining queue='+queue.length);try{const findings=await studyRepository(repo,report);registry=compileSkills(findings,registry);const generated=await compileSkillModules(registry);report.skill_modules=generated.count;report.repositories++;seen.add(repo.revision);state.seen=[...seen].slice(-2000);await fs.writeJson(REGISTRY,registry,{spaces:2});await saveQueue(queue);await saveState(state);log('CHECKPOINT','Saved '+repo.full_name+' | files='+findings.length+' | skill modules='+generated.count+' | queue='+queue.length);}catch(error){if(error instanceof GitHubRateLimitError){queue.unshift(repo);await pauseForRateLimit(error,queue,state,report);report.skills=registry.skills.length;return report;}repo.attempts=(repo.attempts||0)+1;report.errors.push(repo.full_name+': '+error.message);if(repo.attempts<3){queue.push(repo);log('RETRY','Requeued '+repo.full_name+' attempt='+repo.attempts+' reason='+error.message);}else log('DROP','Skipping inaccessible repository after 3 attempts: '+repo.full_name+' | '+error.message);await saveQueue(queue);}}
+const generated=await compileSkillModules(registry);report.skill_modules=generated.count;report.skills=registry.skills.length;report.queue_remaining=queue.length;report.cycle=(Number(state.cycle)||0)+1;report.duration_ms=Date.now()-started;state.seen=[...seen].slice(-2000);state.last_run=new Date().toISOString();state.last_report=report;state.blocked_until=null;await saveQueue(queue);await saveState(state);await fs.appendFile(LOG,JSON.stringify(report)+'\n');const status=report.errors.length?'completed_with_warnings':'completed';setStatus({status,phase:'idle',last_run:new Date().toISOString(),last_report:report,repository:null,queue_pending:queue.length,blocked_until:null,message:'Cycle '+report.cycle+' completed; queued work='+queue.length});log('CYCLE-DONE','cycle='+report.cycle+' studied='+report.repositories+' candidates='+report.repositories_found+' already_indexed='+report.already_indexed+' files='+report.files+' skills='+report.skills+' skill_modules='+report.skill_modules+' queue='+queue.length+' errors='+report.errors.length+' duration='+report.duration_ms+'ms');return report;
+}catch(error){report.errors.push(error.message);report.duration_ms=Date.now()-started;setStatus({status:'failed',phase:'error',last_error:error.message,message:'Cycle failed: '+error.message});log('CYCLE-FAIL',error.stack||error.message);throw error;}finally{busy=false;}}
+function startRepoLearningLoop(options={}){const interval=Math.max(5,Number(options.intervalMinutes||INTERVAL_MINUTES))*60000;if(global.__pikaRepoLearningTimer){log('SCHEDULER','Already registered.');return global.__pikaRepoLearningTimer;}log('SCHEDULER','Registered. First cycle in 3 seconds; interval='+Math.round(interval/60000)+' minutes; persistent queue enabled.');const timer=setInterval(()=>runLearningCycle().catch(error=>log('TIMER-ERROR',error.message)),interval);if(timer.unref)timer.unref();global.__pikaRepoLearningTimer=timer;setTimeout(()=>{log('SCHEDULER','Starting initial boot cycle now.');runLearningCycle().catch(error=>log('BOOT-ERROR',error.message));},3000);return timer;}
+function getLearningStatus(){return{...runtimeStatus,running:busy,interval_minutes:INTERVAL_MINUTES,github_token_configured:!!TOKEN};}
+module.exports={runLearningCycle,startRepoLearningLoop,inspectSource,mergeCandidates,getLearningStatus,GitHubRateLimitError};
 if(require.main===module)runLearningCycle().then(report=>console.log(JSON.stringify(report,null,2))).catch(error=>{console.error(error);process.exitCode=1;});
