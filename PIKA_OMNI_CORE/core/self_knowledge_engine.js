@@ -1,8 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════
-// 🧠 SELF-KNOWLEDGE ENGINE — Pika tries its OWN learned brain first.
-// Only falls back to Groq/Samba (router.js universalInference) when local
-// confidence is too low. This is what makes Pika self-dependent instead of
-// hitting APIs for every single message.
+// 🧠 SELF-KNOWLEDGE ENGINE — legacy local knowledge retrieval, now model-free.
 // ══════════════════════════════════════════════════════════════════════════
 
 const fs = require('fs-extra');
@@ -12,9 +9,7 @@ const DATA_DIR       = path.join(__dirname, '../data');
 const DEEP_KNOWLEDGE  = path.join(DATA_DIR, 'deep_knowledge.json');
 const SEMANTIC_CONFIG = path.join(DATA_DIR, 'semantic_config.json');
 
-// How confident Pika must be in its own knowledge before it trusts itself
-// instead of asking an LLM. Tune this: higher = more API calls, safer answers.
-// Lower = fewer API calls, but risk of shallow/wrong local answers.
+// Confidence threshold for local knowledge matching. Low confidence routes to public retrieval, never to a model.
 const CONFIDENCE_THRESHOLD = 0.75;
 const MIN_CONCEPT_MATCHES  = 1; // at least this many known concepts must appear
 
