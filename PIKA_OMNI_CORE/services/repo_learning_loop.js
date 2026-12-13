@@ -9,6 +9,7 @@ const DATA=path.join(__dirname,'../data');
 const REGISTRY=path.join(DATA,'skills_registry.json');
 const STATE=path.join(DATA,'repo_learning_state.json');
 const LOG=path.join(DATA,'repo_learning.jsonl');
+const TEXT_LOG=path.join(DATA,'repo_learning.log');
 const TOPICS=['autonomous code evolution','self improving software','static analysis javascript','repository mining code intelligence','continual learning software agents'];
 const DENY=/\.env|secret|token|credential|private|key\.pem|id_rsa/i;
 const headers={'User-Agent':'PIKA-Omni-Core/3.1','Accept':'application/vnd.github+json'};
@@ -17,7 +18,9 @@ let busy=false;
 let runtimeStatus={status:'idle',phase:'idle',started_at:null,updated_at:new Date().toISOString(),topic:null,repository:null,files_done:0,files_total:0,repositories_done:0,message:'Waiting for first cycle'};
 function log(level,message){
  const stamp=new Date().toISOString().slice(11,19);
- console.log('[PIKA LEARN]['+stamp+']['+level+'] '+message);
+ const line='[PIKA LEARN]['+stamp+']['+level+'] '+message;
+ console.log(line);
+ fs.appendFile(TEXT_LOG,line+'\\n').catch(()=>{});
 }
 function setStatus(patch){runtimeStatus={...runtimeStatus,...patch,updated_at:new Date().toISOString()};}
 async function getJson(url){
