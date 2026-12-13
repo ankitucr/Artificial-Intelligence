@@ -902,7 +902,7 @@ async function preFlightCheck() {
     console.log(` ░░        ▒ ░░ ░░ ░   ░   ▒     ░   ▒   ░ ░   ░  ▒ ░`);
     console.log(`           ░  ░  ░         ░  ░      ░  ░      ░  ░  `);
     console.log(`========================================================${C.RESET}`);
-    console.log(`${C.PURPLE}[SYSTEM BOOT]${C.RESET} Initializing Generative AI Neural Pathways...`);
+    console.log(`${C.PURPLE}[SYSTEM BOOT]${C.RESET} Initializing Offline Cognition & Learning Pathways...`);
 
     await fs.ensureDir(DATA_DIR);
     await fs.ensureDir(UTILS_DIR);
@@ -932,7 +932,7 @@ async function preFlightCheck() {
         datasetSize = (stat.size / 1024).toFixed(2) + " KB";
     }
 
-    console.log(`${C.GREEN}[CORE READY]${C.RESET} Identity: Verified | Architect: ${C.YELLOW}Ankit${C.RESET} | Engine: ${C.BLUE}Sovereign AGI V13${C.RESET}`);
+    console.log(`${C.GREEN}[CORE READY]${C.RESET} Identity: Verified | Architect: ${C.YELLOW}Ankit${C.RESET} | Engine: ${C.BLUE}PIKA OMNI OFFLINE${C.RESET}`);
     console.log(`${C.CYAN}[ML MIND]${C.RESET} Weight: ${C.PURPLE}${cognitiveWeight} PBU${C.RESET} | Concepts: ${C.GREEN}${knownConcepts}${C.RESET}`);
     console.log(`${C.PURPLE}[DATA LAKE]${C.RESET} Dataset: ${C.YELLOW}${datasetSize}${C.RESET}`);
     console.log(`${C.GREEN}[SECURITY]${C.RESET} Rate Limiter: ${C.CYAN}ARMED${C.RESET} | Input Sanitizer: ${C.CYAN}ACTIVE${C.RESET}`);
@@ -964,7 +964,7 @@ const PORT = process.env.PORT || 3000;
         console.log(`${C.GREEN}[REPO LEARNING]${C.RESET} Model-free public repository study loop online.`);
         // Ambient cloud transcription is disabled; voice input must be explicit and local.
 
-        console.log(`\n${C.GREEN}${C.BOLD}══ PIKA AGI V13 FULLY OPERATIONAL ══${C.RESET}\n`);
+        console.log(`\n${C.GREEN}${C.BOLD}══ PIKA OMNI OFFLINE FULLY OPERATIONAL ══${C.RESET}\n`);
     });
 
     process.on('SIGINT', async () => {
