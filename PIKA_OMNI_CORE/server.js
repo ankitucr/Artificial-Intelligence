@@ -15,7 +15,8 @@ const { trackAction }            = require('./services/tracker.js');
 // DISABLED (night_train removed): const { startNightTrain }        = require('./services/night_train.js');
 // The former model-backed feeder pipeline is intentionally disabled.
 // DISABLED (auto_crawler removed): const { runInfiniteLoop }        = require('./services/auto_crawler.js');
-const { startRepoLearningLoop, runLearningCycle } = require('./services/repo_learning_loop.js');
+const { startRepoLearningLoop } = require('./services/repo_learning_loop.js');
+const { evolve } = require('./core/evolution_engine.js');
 
 // ==========================================
 // 🎨 TERMINAL COLORS
@@ -420,12 +421,9 @@ function resetSleepTimer() {
             trackAction("SLEEP_MODE_ACTIVATED", "System", `Inactivity. Adaptive limit: ${adaptiveInactivityLimit/1000}s`);
             io.emit('pika_state', { sleeping: true, reason: 'inactivity' });
 
-            await Promise.allSettled([
-                safeRun('Feeder',     () => startFeeder()),
-// DISABLED (night_train removed):                 safeRun('NightTrain', () => typeof startNightTrain === 'function' ? startNightTrain() : null),
-                safeRun('Evolve',     () => evolve()),
-                safeRun('AutoPulse',  () => autonomousPulse()),
-            ]);
+            // One model-free evolution path: semantic learning + repository study.
+            // Avoid calling removed legacy feeders or running duplicate learning cycles.
+            await safeRun('OfflineEvolution', () => evolve());
         }
     }, adaptiveInactivityLimit);
 }
