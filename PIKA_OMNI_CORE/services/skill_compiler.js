@@ -73,11 +73,60 @@ const TEMPLATES={
   " walk(ast);return{success:true,result:metrics};",
   "}",
   "module.exports={id:'research_performance',name:'Static Performance Review',run};"
+ ].join('\n'),
+ research_python_structure:[
+  "'use strict';",
+  "function run(input={}){",
+  " const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};",
+  " const lines=source.split(/\\r?\\n/),functions=[],classes=[],imports=[];",
+  " function indent(line){return(line.match(/^\\s*/)||[''])[0].replace(/\\t/g,'    ').length;}",
+  " for(let i=0;i<lines.length;i++){",
+  "  const line=lines[i],trim=line.trim();if(!trim||trim.startsWith('#'))continue;",
+  "  let m=trim.match(/^(?:from\\s+([.\\w]+)\\s+import|import\\s+([.\\w]+))/);if(m)imports.push({module:m[1]||m[2],line:i+1});",
+  "  const fn=line.match(/^(\\s*)(async\\s+def|def)\\s+([A-Za-z_]\\w*)\\b/),cl=line.match(/^(\\s*)class\\s+([A-Za-z_]\\w*)\\b/);if(!fn&&!cl)continue;",
+  "  const level=indent(line);let endLine=lines.length;for(let j=i+1;j<lines.length;j++){if(!lines[j].trim()||lines[j].trim().startsWith('#'))continue;if(indent(lines[j])<=level){endLine=j;break;}}",
+  "  if(fn)functions.push({name:fn[3],kind:fn[2].trim()==='async def'?'async-function':'function',async:fn[2].trim()==='async def',line:i+1,endLine});",
+  "  if(cl)classes.push({name:cl[2],line:i+1,endLine});",
+  " }",
+  " return{success:true,result:{language:'python',parser:'indentation-structure-v1',lines:lines.length,functionCount:functions.length,classCount:classes.length,importCount:imports.length,functions:functions.slice(0,200),classes:classes.slice(0,100),imports:imports.slice(0,100)}};",
+  "}",
+  "module.exports={id:'research_python_structure',name:'Python Structure Analysis',run};"
  ].join('\n')
+
 };
-async function compileSkillModules(registry){
- await fs.ensureDir(DIR);const ids=new Set((registry.skills||[]).map(s=>s.id)),generated=[];
- for(const [id,source]of Object.entries(TEMPLATES)){if(!ids.has(id))continue;const target=path.join(DIR,id+'.js'),temp=target+'.tmp';await fs.writeFile(temp,source,'utf8');await fs.rename(temp,target);generated.push({id,file:target,template_version:1});}
- const manifest={version:1,updated_at:new Date().toISOString(),modules:generated};await fs.writeJson(path.join(DIR,'manifest.json'),manifest,{spaces:2});return{count:generated.length,modules:generated};
+const DATA=path.join(__dirname,'../data');
+const BASE_SKILLS=[
+ ['research_ast_analysis','AST Analysis','Extract JavaScript functions and syntax-tree structure.'],
+ ['research_validation','Syntax Validation','Validate JavaScript syntax and report parse errors.'],
+ ['research_code_evolution','Code Evolution Review','Compare source revisions and estimate safe change size.'],
+ ['research_continual_learning','Continual Learning Analysis','Extract recurring concepts from local learning records.'],
+ ['research_repository_research','Repository Research','Search indexed public repository source references.'],
+ ['research_performance','Static Performance Review','Inspect JavaScript loops, awaits and synchronous file calls.'],
+ ['research_python_structure','Python Structure Analysis','Extract Python functions, classes and imports without executing source.']
+];
+function ensureBaseSkills(registry){
+ const map=new Map((registry.skills||[]).map(skill=>[skill.id,skill]));
+ for(const [id,name,capability] of BASE_SKILLS){
+  if(!map.has(id))map.set(id,{id,name,capability,uses:0,examples:[],created_by:'pika-reviewed-template'});
+ }
+ registry.skills=[...map.values()];
+ registry.version=registry.version||1;
+ registry.sources=Array.isArray(registry.sources)?registry.sources:[];
+ return registry;
 }
-module.exports={compileSkillModules,TEMPLATES};
+async function compileSkillModules(registry){
+ registry=ensureBaseSkills(registry);
+ await fs.ensureDir(DIR);
+ const generated=[];
+ for(const [id,source]of Object.entries(TEMPLATES)){
+  const target=path.join(DIR,id+'.js'),temp=target+'.tmp';
+  await fs.writeFile(temp,source,'utf8');
+  await fs.rename(temp,target);
+  generated.push({id,file:target,template_version:1});
+ }
+ const manifest={version:1,updated_at:new Date().toISOString(),modules:generated};
+ await fs.writeJson(path.join(DIR,'manifest.json'),manifest,{spaces:2});
+ await fs.writeJson(path.join(DATA,'skills_registry.json'),registry,{spaces:2});
+ return{count:generated.length,modules:generated,skills:registry.skills.length};
+}
+module.exports={compileSkillModules,TEMPLATES,BASE_SKILLS,ensureBaseSkills};
