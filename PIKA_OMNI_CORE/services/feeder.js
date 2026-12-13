@@ -80,8 +80,9 @@ async function startFeeder() {
       learned++;
     }
 
+    const boundedVault = Object.fromEntries(Object.entries(vault).slice(-500));
     const temp = CODE_VAULT_FILE + '.tmp';
-    fs.writeFileSync(temp, JSON.stringify(vault, null, 2));
+    fs.writeFileSync(temp, JSON.stringify(boundedVault, null, 2));
     fs.renameSync(temp, CODE_VAULT_FILE);
     fs.writeFileSync(MASS_TRAIN_FILE, '', 'utf8');
     try { trackAction('FEEDER_SUCCESS', 'mass_train.txt', 'Locally indexed ' + learned + ' code/text blocks; skills=' + metrics.skillsCreated); } catch (_) {}
