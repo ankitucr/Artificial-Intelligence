@@ -37,13 +37,14 @@ pkg update
 pkg install nodejs-lts git
 cd ~/Artificial-Intelligence
 git switch pika-omni-offline-evolution
-git pull --ff-only origin pika-omni-offline-evolution
 cd PIKA_OMNI_CORE
-npm install
+npm run sync:termux
 npm run test:offline
 npm run learn:repos
 npm start
 ```
+
+The safe sync script backs up local modified/untracked files to a Git stash, fast-forwards the selected branch, restores the device-local `pika/data/learning_engine.json` state when present in that stash, and then runs the offline module and test checks. The previous `package-lock.json` edit remains in the stash; the branch's tested lockfile is used. Do not blindly run `git stash pop`.
 
 Check live learning state:
 ```sh
