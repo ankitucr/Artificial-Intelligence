@@ -20,7 +20,7 @@ function log(level,message){
  const stamp=new Date().toISOString().slice(11,19);
  const line='[PIKA LEARN]['+stamp+']['+level+'] '+message;
  console.log(line);
- fs.appendFile(TEXT_LOG,line+'\\n').catch(()=>{});
+ fs.ensureDir(DATA).then(()=>fs.appendFile(TEXT_LOG,line+'\n')).catch(()=>{});
 }
 function setStatus(patch){runtimeStatus={...runtimeStatus,...patch,updated_at:new Date().toISOString()};}
 async function getJson(url){
