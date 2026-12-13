@@ -17,6 +17,7 @@ const { startFeeder }            = require('./services/feeder.js');
 // DISABLED (auto_crawler removed): const { runInfiniteLoop }        = require('./services/auto_crawler.js');
 const { startAutoEvolutionLoop } = require('./services/autonomous_mutator.js');
 const { evolve }                 = require('./core/evolution_engine.js');
+const { getLearningStatus }      = require('./services/code_learning_loop.js');
 
 // ==========================================
 // 🎨 TERMINAL COLORS
@@ -453,6 +454,9 @@ const performanceMetrics = {
     avgResponseTime: 0
 };
 
+let datasetLineCountCache = 0;
+let datasetLineCountCheckedAt = 0;
+
 function recordResponseTime(duration) {
     performanceMetrics.responseTimes.push(duration);
     if (performanceMetrics.responseTimes.length > 100) {
@@ -474,8 +478,12 @@ async function getSystemStats() {
         if (await fs.pathExists(DATASET_VAULT)) {
             const stat = await fs.stat(DATASET_VAULT);
             datasetKB = (stat.size / 1024).toFixed(2);
-            const raw = await fs.readFile(DATASET_VAULT, 'utf8');
-            datasetLines = raw.split('\n').filter(l => l.trim()).length;
+            if (Date.now() - datasetLineCountCheckedAt > 5 * 60 * 1000) {
+                const raw = await fs.readFile(DATASET_VAULT, 'utf8');
+                datasetLineCountCache = raw.split('\n').filter(l => l.trim()).length;
+                datasetLineCountCheckedAt = Date.now();
+            }
+            datasetLines = datasetLineCountCache;
         }
     } catch (e) {}
 
@@ -505,6 +513,7 @@ async function getSystemStats() {
         memory:      { usedMB: usedMemMB, totalMB: totalMemMB, percent: Math.round((usedMemMB / totalMemMB) * 100) },
         dataset:     { sizeKB: datasetKB, entries: datasetLines },
         evolution:   evolutionStats,
+        learning:    getLearningStatus(),
         performance: {
             requestCount: performanceMetrics.requestCount,
             avgResponseTime: `${performanceMetrics.avgResponseTime.toFixed(0)}ms`,
