@@ -10,12 +10,11 @@ const { v4: uuidv4 } = require('uuid');
 // ==========================================
 // 🧠 NEURAL CORE & SERVICES INTEGRATION
 // ==========================================
-const { processMessage, autonomousPulse, executeNeuralTask, startPikaAwakening } = require('./core/router.js');
+const { processMessage, autonomousPulse } = require('./core/router.js');
 const { trackAction }            = require('./services/tracker.js');
 // DISABLED (night_train removed): const { startNightTrain }        = require('./services/night_train.js');
-// Feeder's former model-backed debate pipeline is intentionally disabled.
+// The former model-backed feeder pipeline is intentionally disabled.
 // DISABLED (auto_crawler removed): const { runInfiniteLoop }        = require('./services/auto_crawler.js');
-const { startAutoEvolutionLoop } = require('./services/autonomous_mutator.js');
 const { startRepoLearningLoop, runLearningCycle } = require('./services/repo_learning_loop.js');
 
 // ==========================================
