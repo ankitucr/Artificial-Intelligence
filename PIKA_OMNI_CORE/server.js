@@ -13,10 +13,10 @@ const { v4: uuidv4 } = require('uuid');
 const { processMessage, autonomousPulse, executeNeuralTask, startPikaAwakening } = require('./core/router.js');
 const { trackAction }            = require('./services/tracker.js');
 // DISABLED (night_train removed): const { startNightTrain }        = require('./services/night_train.js');
-const { startFeeder }            = require('./services/feeder.js');
+// Feeder's former model-backed debate pipeline is intentionally disabled.
 // DISABLED (auto_crawler removed): const { runInfiniteLoop }        = require('./services/auto_crawler.js');
 const { startAutoEvolutionLoop } = require('./services/autonomous_mutator.js');
-const { evolve }                 = require('./core/evolution_engine.js');
+const { startRepoLearningLoop, runLearningCycle } = require('./services/repo_learning_loop.js');
 
 // ==========================================
 // 🎨 TERMINAL COLORS
@@ -944,23 +944,19 @@ const PORT = process.env.PORT || 3000;
 
     server.listen(PORT, '0.0.0.0', async () => {
         console.log(`${C.WHITE}[UPLINK]${C.RESET} ${C.BLUE}http://0.0.0.0:${PORT}${C.RESET} — REST + Socket.IO ready`);
-        trackAction("SYSTEM_START", "server.js", "PIKA V13 Booted.");
+        trackAction("SYSTEM_START", "server.js", "PIKA Omni Offline Booted.");
         resetSleepTimer();
 
         console.log(`${C.YELLOW}[BOOT]${C.RESET} Igniting background services (isolated)...`);
-        safeRun('Feeder', () => startFeeder());
+        // No LLM-backed feeder is started in offline mode.
 
 // DISABLED (auto_crawler removed):         if (typeof runInfiniteLoop === 'function') {
 // DISABLED (auto_crawler removed):             safeRun('Crawler', () => runInfiniteLoop(2));
 // DISABLED (auto_crawler removed):             console.log(`${C.GREEN}[CRAWLER]${C.RESET} Curiosity Engine Online.`);
 // DISABLED (auto_crawler removed):         }
-        if (typeof startAutoEvolutionLoop === 'function') {
-            safeRun('AutoEvolution', () => startAutoEvolutionLoop());
-            console.log(`${C.GREEN}[MUTATOR]${C.RESET} Evolution Loop Online.`);
-        }
-        if (typeof startPikaAwakening === 'function') {
-            safeRun('Awakening', () => startPikaAwakening());
-        }
+        safeRun('RepoLearning', () => startRepoLearningLoop({ intervalMinutes: 360 }));
+        console.log(`${C.GREEN}[REPO LEARNING]${C.RESET} Model-free public repository study loop online.`);
+        // Ambient cloud transcription is disabled; voice input must be explicit and local.
 
         console.log(`\n${C.GREEN}${C.BOLD}══ PIKA AGI V13 FULLY OPERATIONAL ══${C.RESET}\n`);
     });
