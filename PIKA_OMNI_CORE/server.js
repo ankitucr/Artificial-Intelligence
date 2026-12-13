@@ -15,7 +15,7 @@ const { trackAction }            = require('./services/tracker.js');
 // DISABLED (night_train removed): const { startNightTrain }        = require('./services/night_train.js');
 // The former model-backed feeder pipeline is intentionally disabled.
 // DISABLED (auto_crawler removed): const { runInfiniteLoop }        = require('./services/auto_crawler.js');
-const { startRepoLearningLoop } = require('./services/repo_learning_loop.js');
+const { startRepoLearningLoop, getLearningStatus } = require('./services/repo_learning_loop.js');
 const { evolve } = require('./core/evolution_engine.js');
 
 // ==========================================
@@ -602,7 +602,15 @@ app.get('/api/learning-status', async (req, res) => {
     try {
         const state = await fs.readJson(path.join(DATA_DIR, 'repo_learning_state.json')).catch(() => ({ cycle: 0, seen: [] }));
         const registry = await fs.readJson(path.join(DATA_DIR, 'skills_registry.json')).catch(() => ({ skills: [] }));
-        res.json({ mode: 'model-free', cycle: state.cycle || 0, repositoriesStudied: (state.seen || []).length, skills: (registry.skills || []).length, lastRun: state.last_run || null, report: state.last_report || null });
+        res.json({
+            mode: 'model-free',
+            live: getLearningStatus(),
+            cycle: state.cycle || 0,
+            repositoriesStudied: (state.seen || []).length,
+            skills: (registry.skills || []).length,
+            lastRun: state.last_run || null,
+            report: state.last_report || null
+        });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
@@ -960,8 +968,13 @@ const PORT = process.env.PORT || 3000;
 // DISABLED (auto_crawler removed):             safeRun('Crawler', () => runInfiniteLoop(2));
 // DISABLED (auto_crawler removed):             console.log(`${C.GREEN}[CRAWLER]${C.RESET} Curiosity Engine Online.`);
 // DISABLED (auto_crawler removed):         }
-        safeRun('RepoLearning', () => startRepoLearningLoop({ intervalMinutes: 360 }));
-        console.log(`${C.GREEN}[REPO LEARNING]${C.RESET} Model-free public repository study loop online.`);
+        try {
+            startRepoLearningLoop({ intervalMinutes: 360 });
+            console.log(`${C.GREEN}[BG OK]${C.RESET} RepoLearning scheduler registered. First progress logs will appear after the 3-second boot delay.`);
+        } catch (error) {
+            console.error(`${C.RED}[BG FAIL]${C.RESET} RepoLearning scheduler: ${error.message}`);
+            trackAction("BACKGROUND_FAIL", "RepoLearning", error.message);
+        }
         // Ambient cloud transcription is disabled; voice input must be explicit and local.
 
         console.log(`\n${C.GREEN}${C.BOLD}══ PIKA OMNI OFFLINE FULLY OPERATIONAL ══${C.RESET}\n`);
