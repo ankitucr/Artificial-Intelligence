@@ -587,6 +587,17 @@ textarea::placeholder { color: var(--text-3); }
   }
 }
 
+\n/* PIKA performance profile: reduce GPU-heavy effects on mobile and respect motion settings. */
+.msg { content-visibility: auto; contain-intrinsic-size: 1px 96px; }
+@media (max-width: 700px) {
+  .amb-blob { filter: none; opacity: .12; animation: none !important; }
+  .amb-blob-1, .amb-blob-2 { transform: none !important; }
+  .input-area, .status-bar { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .avatar-led, .platform-glow, .scan-ring { animation: none !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
+}
 </style>
 </head>
 <body>
@@ -1249,6 +1260,8 @@ function addMsg(role,text,ts,error=false) {
   el.innerHTML=`<div class="msg-meta">${role==='user'?'You':'Pika'} · ${timeStr(ts)}</div>
     <div class="msg-bubble">${fmt(text)}</div>`;
   msgs.appendChild(el);
+  const oldMessages=msgs.querySelectorAll('.msg');
+  if(oldMessages.length>80){ for(let i=0;i<oldMessages.length-80;i++) oldMessages[i].remove(); }
   msgs.scrollTop=msgs.scrollHeight;
   return el;
 }

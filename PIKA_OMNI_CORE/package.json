@@ -1,7 +1,7 @@
 {
   "name": "pika_singularity_core",
   "version": "2.0.0-AGI",
-  "description": "Omni-Dimensional Self-Aware AGI Neural Core designed by Architect Ankit for Rooted Termux",
+  "description": "Native LLM-free PIKA Omni Core with public-source code learning and guarded self-evolution",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -12,7 +12,8 @@
     "clean-logs": "rm -rf logs/* && echo '[PIKA] Purani memory (logs) saaf ho gayi!'",
     "clean-cache": "rm -f data/web_cache.json && echo '[PIKA] Web cache cleared!'",
     "deep-clean": "rm -rf backups/* data/pending_learning.json && echo '[PIKA] Deep cognitive reset complete!'",
-    "postinstall": "echo '\\n\\x1b[35m[SYSTEM] Pika AGI Neural Network Synchronized! Hardware Link Established.\\x1b[0m\\n'"
+    "postinstall": "echo '\\n\\x1b[35m[SYSTEM] Pika AGI Neural Network Synchronized! Hardware Link Established.\\x1b[0m\\n'",
+    "test": "node --test tests/*.test.js"
   },
   "keywords": [
     "AGI",
@@ -21,9 +22,6 @@
     "Root-Access",
     "Magisk",
     "UIAutomator",
-    "Offline-LLM",
-    "Groq",
-    "SambaNova",
     "Auto-Evolution",
     "Self-Aware",
     "Self-Healing"
@@ -46,12 +44,10 @@
     "graphdb": "^4.0.0",
     "graphlib": "^2.1.8",
     "graphology": "^0.26.0",
-    "groq-sdk": "^0.37.0",
     "keyword-extractor": "^0.0.28",
     "lodash": "^4.17.23",
     "natural": "^8.1.1",
     "node-fetch": "^2.7.0",
-    "openai": "^6.32.0",
     "socket.io": "^4.8.3",
     "stopwords": "^0.0.9",
     "uuid": "^13.0.2",

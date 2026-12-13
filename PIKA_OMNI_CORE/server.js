@@ -13,7 +13,7 @@ const { v4: uuidv4 } = require('uuid');
 const { processMessage, autonomousPulse, executeNeuralTask, startPikaAwakening } = require('./core/router.js');
 const { trackAction }            = require('./services/tracker.js');
 // DISABLED (night_train removed): const { startNightTrain }        = require('./services/night_train.js');
-const { startFeeder }            = require('./services/feeder.js');
+// Legacy feeder disabled: it depended on cloud LLM analysis. Native public-code learner replaces it.
 // DISABLED (auto_crawler removed): const { runInfiniteLoop }        = require('./services/auto_crawler.js');
 const { startAutoEvolutionLoop } = require('./services/autonomous_mutator.js');
 const { evolve }                 = require('./core/evolution_engine.js');
@@ -422,7 +422,6 @@ function resetSleepTimer() {
             io.emit('pika_state', { sleeping: true, reason: 'inactivity' });
 
             await Promise.allSettled([
-                safeRun('Feeder',     () => startFeeder()),
 // DISABLED (night_train removed):                 safeRun('NightTrain', () => typeof startNightTrain === 'function' ? startNightTrain() : null),
                 safeRun('Evolve',     () => evolve()),
                 safeRun('AutoPulse',  () => autonomousPulse()),
@@ -948,7 +947,6 @@ const PORT = process.env.PORT || 3000;
         resetSleepTimer();
 
         console.log(`${C.YELLOW}[BOOT]${C.RESET} Igniting background services (isolated)...`);
-        safeRun('Feeder', () => startFeeder());
 
 // DISABLED (auto_crawler removed):         if (typeof runInfiniteLoop === 'function') {
 // DISABLED (auto_crawler removed):             safeRun('Crawler', () => runInfiniteLoop(2));
