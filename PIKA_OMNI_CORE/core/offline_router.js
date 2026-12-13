@@ -10,6 +10,8 @@ const DATA_DIR=path.join(__dirname,'../data');
 const CHAT_HISTORY_FILE=path.join(DATA_DIR,'chat_history.json');
 const DATASET_VAULT=path.join(DATA_DIR,'dataset_vault.jsonl');
 const PENDING_FILE=path.join(DATA_DIR,'pending_learning.json');
+const TRAINING_DATA_FILE=path.join(DATA_DIR,'training_data.json');
+const TRAINING_QUEUE_FILE=path.join(DATA_DIR,'local_training_queue.json');
 const {analyzeInput}=require('./nlp_parser.js');
 const {omniSearch}=require('./memory_manager.js');
 const {runSensors}=require('./sensors.js');
@@ -17,11 +19,26 @@ const {trackAction}=require('../services/tracker.js');
 const {resolveWithSelfKnowledge}=require('./self_knowledge_engine.js');
 const codeLearning=require('../services/code_learning_loop.js');
 const skills=require('../services/skill_runtime.js');
+const localTrainer=require('./train_nlp.js');
 fs.mkdirSync(DATA_DIR,{recursive:true});
 
 function clean(value,limit){return String(value||'').replace(/\u0000/g,'').trim().slice(0,limit||4000);}
 function redact(value){return String(value||'').replace(/(gh[pousr]_[A-Za-z0-9_]{20,})/g,'[REDACTED_GITHUB_TOKEN]').replace(/(sk-[A-Za-z0-9_-]{16,})/g,'[REDACTED_API_KEY]').replace(/(password|passwd|token|secret)\s*[:=]\s*["']?[^"'\s,;]+/gi,'$1=[REDACTED]');}
 function readJson(file,fallback){try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch(_){return fallback;}}
+async function queueIntentExample(query,intents){
+ const label=(intents||[]).find(Boolean);if(!label||!query)return;
+ const queue=readJson(TRAINING_QUEUE_FILE,[]);const list=Array.isArray(queue)?queue:[];
+ const normalized=clean(query,240).toLowerCase();
+ if(!list.some(item=>item.text===normalized&&item.intent===label))list.push({text:normalized,intent:label});
+ if(list.length>=20){
+  const current=readJson(TRAINING_DATA_FILE,[]);const data=Array.isArray(current)?current:[];
+  const seen=new Set(data.map(item=>String(item.text||'').toLowerCase()+'|'+item.intent));
+  for(const item of list){const key=item.text+'|'+item.intent;if(!seen.has(key)){data.push(item);seen.add(key);}}
+  fs.writeFileSync(TRAINING_DATA_FILE,JSON.stringify(data,null,2));
+  fs.writeFileSync(TRAINING_QUEUE_FILE,'[]');
+  localTrainer.trainOmniBrain().catch(error=>console.warn('[LOCAL TRAIN]',error.message));
+ }else{fs.writeFileSync(TRAINING_QUEUE_FILE,JSON.stringify(list.slice(-500),null,2));}
+}
 async function getText(url,timeout){
  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),timeout||9000);
  try{const response=await fetch(url,{headers:{'User-Agent':'PIKA-Offline-Retrieval/1.0','Accept':'text/html,application/json'},signal:controller.signal});if(!response.ok)throw new Error('HTTP '+response.status);return await response.text();}
@@ -59,7 +76,7 @@ async function processMessage(userMessage,isAutonomous){
  const query=clean(userMessage);if(!query)return'Kuchh likhiye, phir PIKA us par kaam kar payegi.';
  try{
   if(isAutonomous){const result=await codeLearning.runLearningCycle();return'Offline evolution '+result.status+'. Public repos: '+result.sourcesRead+', files learned: '+result.filesRead+', skills created/updated: '+result.skillsCreated+', skipped: '+result.skipped+'.';}
-  const lower=query.toLowerCase();const code=extractCode(query);const analysis=await analyzeInput(query).catch(()=>({intents:[],needsContext:true}));const intents=Array.isArray(analysis.intents)?analysis.intents:[];let reply='';let source='offline_retrieval';
+  const lower=query.toLowerCase();const code=extractCode(query);const analysis=await analyzeInput(query).catch(()=>({intents:[],needsContext:true}));const intents=Array.isArray(analysis.intents)?analysis.intents:[];let predicted=null;try{predicted=await localTrainer.classifyIntent(query);}catch(_){}if(!intents.length&&predicted&&predicted.confidence>0.45)intents.push(predicted.intent);let reply='';let source='offline_retrieval';
   if(isGreeting(query)){reply='Namaste! Main PIKA hoon. Ab mera active response path local knowledge, deterministic tools, public web retrieval aur learned skills par chalta hai. Koi local ya cloud LLM call nahi hoti.';source='local_rule';}
   else if(/(evolve|evolution|learning loop|skill (banao|build|list)|public repositor|github repositor)/i.test(query)){
    const result=await codeLearning.runLearningCycle();const status=codeLearning.getLearningStatus();
@@ -83,7 +100,7 @@ async function processMessage(userMessage,isAutonomous){
    }
   }
   if(reply){
-   await feedLearning(query);await logToVault({prompt:query,response:clean(reply,5000),intent:intents.join(','),source});
+   await feedLearning(query);await queueIntentExample(query,intents);await logToVault({prompt:query,response:clean(reply,5000),intent:intents.join(','),source});
    const history=readJson(CHAT_HISTORY_FILE,[]);const list=Array.isArray(history)?history:[];
    list.push({role:'User',content:redact(query).slice(0,1200)},{role:'Pika',content:clean(reply,5000)});
    fs.writeFileSync(CHAT_HISTORY_FILE,JSON.stringify(list.slice(-60),null,2));
@@ -94,6 +111,16 @@ async function processMessage(userMessage,isAutonomous){
 }
 async function autonomousPulse(){const result=await codeLearning.runLearningCycle();return'Offline evolution: '+result.status+' | files='+result.filesRead+' | skills='+result.skillsCreated;}
 async function executeNeuralTask(task){if(typeof task!=='function')throw new TypeError('executeNeuralTask expects a function');return task();}
-async function startPikaAwakening(){console.log('[PIKA VOICE] Server microphone recording and cloud transcription disabled. Browser voice input remains available.');return false;}
+let localTrainingTimer=null;
+async function startPikaAwakening(){
+ console.log('[PIKA VOICE] Server microphone recording and cloud transcription disabled. Browser voice input remains available.');
+ if(!localTrainingTimer){
+  const initial=setTimeout(()=>localTrainer.trainOmniBrain().catch(error=>console.warn('[LOCAL TRAIN]',error.message)),10000);
+  if(typeof initial.unref==='function')initial.unref();
+  localTrainingTimer=setInterval(()=>localTrainer.trainOmniBrain().catch(error=>console.warn('[LOCAL TRAIN]',error.message)),60*60*1000);
+  if(typeof localTrainingTimer.unref==='function')localTrainingTimer.unref();
+ }
+ return false;
+}
 async function cloudEvolutionInfer(){throw new Error('LLM engines are disabled. Use deterministic offline skills and repository learning.');}
 module.exports={processMessage,autonomousPulse,executeNeuralTask,startPikaAwakening,cloudEvolutionInfer,searchPublicWeb,searchWikipedia,runDeviceCommand};
