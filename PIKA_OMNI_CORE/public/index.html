@@ -973,7 +973,7 @@ textarea::placeholder { color: var(--text-3); }
     <div class="status-bar">
       <div class="stat-item">RAM <span id="ramEl">—</span>%</div>
       <div class="stat-divider"></div>
-      <div class="stat-item">EVO <span id="evoEl">—</span></div>
+      <div class="stat-item">SKILL <span id="evoEl">—</span></div>
       <div class="stat-divider"></div>
       <div class="stat-item">UP <span id="upEl">—</span></div>
       <button class="btn-evolve" id="btnEvo">⚡ Evolve</button>
@@ -1260,7 +1260,8 @@ initSocket();
 // ── STATS ─────────────────────────────────
 function updateStats(s) {
   if(s.memory?.percent !== undefined) ramEl.textContent = s.memory.percent;
-  if(s.evolution?.rate) evoEl.textContent = s.evolution.rate;
+  if(s.learning?.skillCount !== undefined) evoEl.textContent = s.learning.skillCount;
+  else if(s.evolution?.rate) evoEl.textContent = s.evolution.rate;
   if(s.uptime !== undefined) {
     const m = Math.floor(s.uptime/60), h = Math.floor(m/60);
     upEl.textContent = h>0 ? `${h}h ${m%60}m` : `${m}m`;
