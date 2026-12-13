@@ -600,6 +600,15 @@ app.post('/api/chat', async (req, res) => {
     }
 });
 
+// ── OFFLINE LEARNING STATUS ──
+app.get('/api/learning-status', async (req, res) => {
+    try {
+        const state = await fs.readJson(path.join(DATA_DIR, 'repo_learning_state.json')).catch(() => ({ cycle: 0, seen: [] }));
+        const registry = await fs.readJson(path.join(DATA_DIR, 'skills_registry.json')).catch(() => ({ skills: [] }));
+        res.json({ mode: 'model-free', cycle: state.cycle || 0, repositoriesStudied: (state.seen || []).length, skills: (registry.skills || []).length, lastRun: state.last_run || null, report: state.last_report || null });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
 // ── STATUS (Enhanced) ──
 app.get('/api/status', async (req, res) => {
     await logRequest(req);
