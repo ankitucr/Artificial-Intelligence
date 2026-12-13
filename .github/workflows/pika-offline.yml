@@ -1,0 +1,47 @@
+name: PIKA Offline Core Checks
+
+on:
+  pull_request:
+    paths:
+      - "PIKA_OMNI_CORE/**"
+      - ".github/workflows/pika-offline.yml"
+  push:
+    branches:
+      - offline-omni-code-learning
+    paths:
+      - "PIKA_OMNI_CORE/**"
+      - ".github/workflows/pika-offline.yml"
+
+jobs:
+  offline-core:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: PIKA_OMNI_CORE
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: PIKA_OMNI_CORE/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Syntax check changed runtime modules
+        run: |
+          node --check core/router.js
+          node --check core/offline_router.js
+          node --check core/evolution_engine.js
+          node --check core/train_nlp.js
+          node --check services/code_learning_loop.js
+          node --check services/skill_runtime.js
+          node --check services/autonomous_mutator.js
+          node --check services/feeder.js
+          node --check services/logic_factory.js
+          node --check services/logic.js
+          node --check services/tech_comparator.js
+          node --check server.js
+      - name: Run offline self-tests
+        run: npm run offline-test
