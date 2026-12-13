@@ -109,7 +109,7 @@ async function processMessage(userMessage,isAutonomous){
   return reply;
  }catch(error){try{trackAction('ROUTER_CRASH','router.js',error.message);}catch(_){}return'PIKA offline pipeline error: '+error.message;}
 }
-async function autonomousPulse(){const result=await codeLearning.runLearningCycle();return'Offline evolution: '+result.status+' | files='+result.filesRead+' | skills='+result.skillsCreated;}
+async function autonomousPulse(){const engine=require('./evolution_engine');const result=await engine.runEvolutionCycle();const structural=result.structural||{};return'Offline evolution: '+structural.status+' | repos='+structural.sourcesRead+' | files='+structural.filesRead+' | skills='+structural.skillsCreated+' | semantic concepts='+((result.semantic&&result.semantic.conceptsObserved)||0);}
 async function executeNeuralTask(task){if(typeof task!=='function')throw new TypeError('executeNeuralTask expects a function');return task();}
 let localTrainingTimer=null;
 async function startPikaAwakening(){
