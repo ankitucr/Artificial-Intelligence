@@ -1260,6 +1260,8 @@ function addMsg(role,text,ts,error=false) {
   el.innerHTML=`<div class="msg-meta">${role==='user'?'You':'Pika'} · ${timeStr(ts)}</div>
     <div class="msg-bubble">${fmt(text)}</div>`;
   msgs.appendChild(el);
+  const oldMessages=msgs.querySelectorAll('.msg');
+  if(oldMessages.length>80){ for(let i=0;i<oldMessages.length-80;i++) oldMessages[i].remove(); }
   msgs.scrollTop=msgs.scrollHeight;
   return el;
 }
