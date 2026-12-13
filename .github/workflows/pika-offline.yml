@@ -43,5 +43,7 @@ jobs:
           node --check services/logic.js
           node --check services/tech_comparator.js
           node --check server.js
+      - name: Load offline router without network access
+        run: node -e "const r=require('./core/offline_router'); if(typeof r.processMessage!=='function') process.exit(1); const t=require('./core/train_nlp'); if(t.deterministicVariations('fix this bug').length<1) process.exit(1)"
       - name: Run offline self-tests
         run: npm run offline-test
