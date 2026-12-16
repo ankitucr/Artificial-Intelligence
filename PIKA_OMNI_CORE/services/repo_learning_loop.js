@@ -6,6 +6,7 @@ const DATA=path.join(__dirname,'../data'),REGISTRY=path.join(DATA,'skills_regist
 const TOPICS=['autonomous code evolution','self improving software','static analysis javascript','repository mining code intelligence','continual learning software agents','program synthesis testing','software agent memory planning','incremental learning algorithms'];
 const DENY=/\.env|secret|token|credential|private|key\.pem|id_rsa/i,VERBOSE=process.env.PIKA_LEARNING_VERBOSE!=='0';
 const MAX_REPOS=Math.max(1,Math.min(4,Number(process.env.PIKA_LEARNING_REPOS_PER_CYCLE||2))),MAX_FILES=Math.max(1,Math.min(8,Number(process.env.PIKA_LEARNING_FILES_PER_REPO||6))),INTERVAL_MINUTES=Math.max(5,Number(process.env.PIKA_LEARNING_INTERVAL_MINUTES||15)),TOKEN=(process.env.GITHUB_TOKEN||'').trim();
+const QUEUE_POLL_MS=TOKEN?10000:120000;
 let busy=false;
 let runtimeStatus={status:'idle',phase:'idle',started_at:null,updated_at:new Date().toISOString(),topic:null,repository:null,files_done:0,files_total:0,repositories_done:0,queue_pending:0,blocked_until:null,message:'Waiting for first cycle'};
 class GitHubRateLimitError extends Error{constructor(message,retryAt,details={}){super(message);this.name='GitHubRateLimitError';this.retryAt=retryAt;this.details=details;}}
