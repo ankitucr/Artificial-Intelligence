@@ -34,10 +34,10 @@ module.exports={run};`
   name:'JavaScript Async Flow Mapper',
   capability:'Map async functions, await sites and promise-related control flow.',
   matches:f=>{
-   if(!/\\.(js|cjs|mjs)$/i.test(String(f.file||'')))return false;
+   if(!/\.(js|cjs|mjs)$/i.test(String(f.file||'')))return false;
    const source=String(f._source||'');if(!source)return false;
    try{
-    const ast=require('acorn').parse(source,{ecmaVersion:'latest',sourceType:/\\.mjs$/i.test(f.file)?'module':'unambiguous',allowHashBang:true});
+    const ast=require('acorn').parse(source,{ecmaVersion:'latest',sourceType:/\.mjs$/i.test(f.file)?'module':'unambiguous',allowHashBang:true});
     let found=false;
     (function walk(node){if(!node||typeof node!=='object'||found)return;if(node.type==='AwaitExpression'||(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(node.type)&&node.async)){found=true;return;}for(const [key,value] of Object.entries(node)){if(['start','end','loc'].includes(key))continue;if(Array.isArray(value))value.forEach(walk);else if(value&&typeof value==='object')walk(value);}})(ast);
     return found;
@@ -97,9 +97,9 @@ async function synthesizeSkills(findings,registry){
   const evidence=(findings||[]).filter(recipe.matches).slice(0,12);
   if(!current&&!evidence.length)continue;
   const fixtureInput=id==='research_python_api_surface'
-   ?{file:'fixture.py',source:'import os\\ndef load_data():\\n    return os.getcwd()\\nclass Worker:\\n    pass'}
+   ?{file:'fixture.py',source:'import os\ndef load_data():\n    return os.getcwd()\nclass Worker:\n    pass'}
    :id==='research_js_async_flow'
-    ?{file:'fixture.mjs',source:'import { promisify } from "node:util";\\nawait Promise.resolve();\\nexport async function load(){ await Promise.resolve(1); }'}
+    ?{file:'fixture.mjs',source:'import { promisify } from "node:util";\nawait Promise.resolve();\nexport async function load(){ await Promise.resolve(1); }'}
     :{file:'fixture.test.js',source:'const test = require("node:test"); test("works",()=>{ assert(true); });'};
   const tempPath=path.join(GENERATED,'.'+id+'.selftest.js'),temp=modulePath+'.tmp';
   try{
