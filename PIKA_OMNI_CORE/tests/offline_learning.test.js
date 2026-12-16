@@ -57,6 +57,10 @@ test('synthesized skill matching never dispatches Python skills to JavaScript fi
  assert.equal(RECIPES.research_python_api_surface.matches(javascript),false);
  assert.equal(RECIPES.research_js_async_flow.matches(javascript),false);
  assert.equal(RECIPES.research_test_surface.matches(javascript),true);
+ const commented={file:'src/no-async.mjs',_source:'// async await are only comments\\nexport function plain(){ return 1; }'};
+ const realAsync={file:'src/async.mjs',_source:'import {x} from "x"; await Promise.resolve(x);'};
+ assert.equal(RECIPES.research_js_async_flow.matches(commented),false);
+ assert.equal(RECIPES.research_js_async_flow.matches(realAsync),true);
 });
 
 test('skill failures are visible in cycle-level reporting',()=>{
@@ -65,6 +69,10 @@ test('skill failures are visible in cycle-level reporting',()=>{
  assert.equal(report.skill_failures.length,1);
  assert.equal(report.skill_failures[0].skill,'research_ast_analysis');
  assert.match(report.skill_failures[0].error,/Unexpected token/);
+ const count=recordSkillOutcomes(report,[{success:true,skill:'research_validation',validation_valid:false,repo:'example/repo',file:'src/broken.mjs',error:'Unexpected token'}]);
+ assert.equal(count,2);
+ assert.equal(report.validation_issues.length,1);
+ assert.equal(report.validation_issues[0].file,'src/broken.mjs');
 });
 test('repository queue deduplicates revisions and preserves retry metadata',()=>{
  const first={full_name:'example/project',default_branch:'main',updated_at:'2026-12-13T00:00:00Z'};
@@ -137,6 +145,9 @@ test('compiler generates runnable deterministic local skill modules',async()=>{
  const skills=['research_ast_analysis','research_validation','research_code_evolution','research_continual_learning','research_repository_research','research_performance','research_python_structure'].map(id=>({id,name:id,examples:[]}));
  const result=await compileSkillModules({skills});
  assert.equal(result.count,7);
+ assert.equal(result.total_count,7);
+ assert.equal(result.base_modules,7);
+ assert.equal(result.synthesized_modules,0);
  const dir=path.join(__dirname,'../data/generated_skills');
  const astPath=path.join(dir,'research_ast_analysis.js');
  const validatePath=path.join(dir,'research_validation.js');
