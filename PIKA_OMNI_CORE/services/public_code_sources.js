@@ -3,7 +3,7 @@
 const PROVIDERS=['github','gitlab','huggingface','codeberg'];
 const HF_TYPES=['models','spaces','datasets'];
 const CODE_EXTENSIONS=/\.(?:js|cjs|mjs|py)$/i;
-const INTERESTING_PATH=/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory|plan|search|train|model|research)/i;
+const INTERESTING_PATH=/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory|plan|search|train|model|research|orchestrat|workflow|pipeline|engine|router)|(?:^|\\/)(?:app|main|index|server|core|worker|planner|trainer)\\.(?:js|cjs|mjs|py)$/i;
 const DENIED_PATH=/(?:^|\/)(?:\.git|node_modules|vendor|dist|build|coverage)(?:\/|$)|\.env|secret|token|credential|private|key\.pem|id_rsa/i;
 
 function parseList(value,fallback=PROVIDERS){
@@ -15,24 +15,24 @@ function normalizeRepository(provider,item,extra={}){
  if(!item)return null;
  if(provider==='github'){
   if(!item.full_name||!item.default_branch)return null;
-  return{provider,provider_id:item.id,full_name:item.full_name,default_branch:item.default_branch,source_revision:item.pushed_at||item.updated_at||item.default_branch,html_url:item.html_url||'https://github.com/'+item.full_name,pushed_at:item.pushed_at||item.updated_at||null,language:item.language||null};
+  return{provider,provider_id:item.id,full_name:item.full_name,default_branch:item.default_branch,source_revision:item.pushed_at||item.updated_at||item.default_branch,html_url:item.html_url||'https://github.com/'+item.full_name,pushed_at:item.pushed_at||item.updated_at||null,language:item.language||null,license:item.license?.spdx_id||item.license?.key||item.license?.name||null};
  }
  if(provider==='gitlab'){
   const full=item.path_with_namespace||item.full_name;
   if(!full||!item.default_branch)return null;
-  return{provider,provider_id:item.id,full_name:full,default_branch:item.default_branch,source_revision:item.last_activity_at||item.updated_at||item.default_branch,html_url:item.web_url||'https://gitlab.com/'+full,pushed_at:item.last_activity_at||item.updated_at||null,language:item.language||null};
+  return{provider,provider_id:item.id,full_name:full,default_branch:item.default_branch,source_revision:item.last_activity_at||item.updated_at||item.default_branch,html_url:item.web_url||'https://gitlab.com/'+full,pushed_at:item.last_activity_at||item.updated_at||null,language:item.language||null,license:item.license?.name||null};
  }
  if(provider==='huggingface'){
   const full=item.id||item.modelId;
   if(!full)return null;
   const type=extra.repoType||'models';
-  return{provider,repo_type:type,provider_id:full,full_name:full,default_branch:'main',source_revision:item.sha||item.lastModified||'main',html_url:'https://huggingface.co/'+(type==='models'?'':type+'/')+full,pushed_at:item.lastModified||null,language:(item.tags||[]).includes('python')?'Python':null};
+  return{provider,repo_type:type,provider_id:full,full_name:full,default_branch:'main',source_revision:item.sha||item.lastModified||'main',html_url:'https://huggingface.co/'+(type==='models'?'':type+'/')+full,pushed_at:item.lastModified||null,language:(item.tags||[]).includes('python')?'Python':null,license:(item.tags||[]).find(tag=>String(tag).startsWith('license:'))?.slice(8)||item.cardData?.license||null};
  }
  if(provider==='codeberg'){
   const full=item.full_name||([item.owner?.login||item.owner?.username,item.name].filter(Boolean).join('/'));
   if(!full)return null;
   const branch=item.default_branch||'main';
-  return{provider,provider_id:item.id,full_name:full,default_branch:branch,source_revision:item.updated_at||item.pushed_at||branch,html_url:item.html_url||'https://codeberg.org/'+full,pushed_at:item.updated_at||item.pushed_at||null,language:item.language||null};
+  return{provider,provider_id:item.id,full_name:full,default_branch:branch,source_revision:item.updated_at||item.pushed_at||branch,html_url:item.html_url||'https://codeberg.org/'+full,pushed_at:item.updated_at||item.pushed_at||null,language:item.language||null,license:Array.isArray(item.licenses)?item.licenses.join(', '):null};
  }
  return null;
 }
