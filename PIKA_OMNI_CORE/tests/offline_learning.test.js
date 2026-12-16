@@ -6,6 +6,7 @@ const path=require('path');
 const {tokens,similarity}=require('../core/offline_cognition');
 const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf,useLearnedSkills,recordSkillOutcomes,summarizeSkillMetrics,formatLearningLog,learningLogColor}=require('../services/repo_learning_loop');
 const {compileSkillModules}=require('../services/skill_compiler');
+const publicSources=require('../services/public_code_sources');
 const {synthesizeSkills,useSynthesizedSkills,RECIPES}=require('../services/skill_synthesizer');
 test('tokenizer normalizes Hinglish and code tokens',()=>{
  const got=tokens('PIKA code सीखो with Termux');
@@ -96,6 +97,73 @@ test('skill failures are visible in cycle-level reporting',()=>{
  assert.equal(report.validation_issues.length,1);
  assert.equal(report.validation_issues[0].file,'src/broken.mjs');
 });
+test('public source adapters normalize GitHub GitLab Hugging Face and Codeberg repos',async()=>{
+ const fixtures={
+  github:{items:[{id:1,full_name:'gh/team',default_branch:'main',pushed_at:'2026-12-01T00:00:00Z',html_url:'https://github.com/gh/team'}]},
+  gitlab:[{id:2,path_with_namespace:'gl/team',default_branch:'main',last_activity_at:'2026-12-02T00:00:00Z',web_url:'https://gitlab.com/gl/team'}],
+  huggingface:[{id:'hf/team',sha:'abcdef123456',lastModified:'2026-12-03T00:00:00Z'}],
+  codeberg:{data:[{id:4,full_name:'cb/team',default_branch:'main',updated_at:'2026-12-04T00:00:00Z',html_url:'https://codeberg.org/cb/team'}]}
+ };
+ for(const provider of publicSources.PROVIDERS){
+  const result=await publicSources.discoverPublicRepositories(provider,'continual learning',{hf_type_cursor:0},async url=>{
+   assert.ok(url.startsWith('https://'));
+   return fixtures[provider];
+  });
+  assert.equal(result.repos.length,1);
+  assert.equal(result.repos[0].provider,provider);
+  assert.ok(result.repos[0].full_name);
+ }
+ const hf=await publicSources.discoverPublicRepositories('huggingface','agent memory',{hf_type_cursor:1},async url=>{
+  assert.match(url,/api\\/spaces/);
+  return[{id:'org/space',sha:'revision1'}];
+ });
+ assert.equal(hf.repoType,'spaces');
+ assert.equal(hf.nextHfTypeCursor,2);
+});
+
+test('public source adapters build provider-specific tree and raw file URLs',()=>{
+ const cases=[
+  [{provider:'github',full_name:'org/repo',default_branch:'main'},'https://api.github.com/repos/org/repo/git/trees/main?recursive=1','https://raw.githubusercontent.com/org/repo/main/src/agent.py'],
+  [{provider:'gitlab',provider_id:42,full_name:'org/repo',default_branch:'main'},'https://gitlab.com/api/v4/projects/42/repository/tree?ref=main&recursive=true&per_page=100&page=1','https://gitlab.com/api/v4/projects/42/repository/files/src%2Fagent.py/raw?ref=main'],
+  [{provider:'huggingface',repo_type:'spaces',full_name:'org/repo',default_branch:'main',source_revision:'abc123'},'https://huggingface.co/api/spaces/org/repo/tree/abc123?recursive=true&expand=false','https://huggingface.co/spaces/org/repo/resolve/abc123/src/agent.py'],
+  [{provider:'codeberg',full_name:'org/repo',default_branch:'main'},'https://codeberg.org/api/v1/repos/org/repo/git/trees/main?recursive=true','https://codeberg.org/api/v1/repos/org/repo/raw/src/agent.py?ref=main']
+ ];
+ for(const [repo,treeUrl,rawUrl] of cases){
+  assert.equal(publicSources.repositoryTreeUrl(repo),treeUrl);
+  assert.equal(publicSources.sourceRequest(repo,'src/agent.py').url,rawUrl);
+ }
+ assert.equal(publicSources.providerForUrl('https://huggingface.co/api/models'),'huggingface');
+ assert.equal(publicSources.providerForUrl('https://gitlab.com/api/v4/projects'),'gitlab');
+ assert.equal(publicSources.providerForUrl('https://codeberg.org/api/v1/repos'),'codeberg');
+});
+
+test('public source tree normalizer rejects binaries, secrets and unrelated files',()=>{
+ const repo={provider:'huggingface'};
+ const items=publicSources.normalizeTreeItems(repo,[
+  {type:'file',path:'src/agent.py',size:1200},
+  {type:'file',path:'weights/model.bin',size:900000},
+  {type:'file',path:'.env',size:20},
+  {type:'file',path:'src/logo.png',size:200},
+  {type:'folder',path:'src/agents',size:0}
+ ]);
+ assert.deepEqual(items.map(item=>item.path),['src/agent.py']);
+});
+
+test('public provider queues do not collide when repositories share a name',()=>{
+ const gh=publicSources.normalizeRepository('github',{full_name:'same/project',default_branch:'main',pushed_at:'rev-a'});
+ const gl=publicSources.normalizeRepository('gitlab',{path_with_namespace:'same/project',id:9,default_branch:'main',last_activity_at:'rev-a'});
+ const hf=publicSources.normalizeRepository('huggingface',{id:'same/project',sha:'rev-a'},{repoType:'models'});
+ const queue=mergeCandidates([],[gh,gl,hf],new Set());
+ assert.equal(queue.length,3);
+ assert.equal(new Set(queue.map(item=>item.revision)).size,3);
+ assert.ok(queue.every(item=>item.provider));
+});
+
+test('empty source files are skipped instead of counted as failed skill runs',async()=>{
+ const events=await useLearnedSkills([{repo:'example/repo',file:'src/__init__.py',_source:'  \\n\\t'}],{skills:[]});
+ assert.deepEqual(events,[]);
+});
+
 test('repository queue deduplicates revisions and preserves retry metadata',()=>{
  const first={full_name:'example/project',default_branch:'main',updated_at:'2026-12-13T00:00:00Z'};
  const revision=revisionOf(first);
