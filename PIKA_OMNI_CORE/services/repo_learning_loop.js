@@ -11,7 +11,38 @@ let busy=false;
 let runtimeStatus={status:'idle',phase:'idle',started_at:null,updated_at:new Date().toISOString(),topic:null,repository:null,files_done:0,files_total:0,repositories_done:0,queue_pending:0,blocked_until:null,message:'Waiting for first cycle'};
 class GitHubRateLimitError extends Error{constructor(message,retryAt,details={}){super(message);this.name='GitHubRateLimitError';this.retryAt=retryAt;this.details=details;}}
 const headers={'User-Agent':'PIKA-Omni-Core/4.0','Accept':'application/vnd.github+json'};if(TOKEN)headers.Authorization='Bearer '+TOKEN;
-function log(level,message){const line='[PIKA LEARN]['+new Date().toISOString().slice(11,19)+']['+level+'] '+message;console.log(line);fs.ensureDir(DATA).then(()=>fs.appendFile(TEXT_LOG,line+'\n')).catch(()=>{});}
+const LOG_COLORS={
+ RESET:'\x1b[0m',BOLD:'\x1b[1m',CYAN:'\x1b[38;5;51m',BLUE:'\x1b[38;5;39m',
+ MAGENTA:'\x1b[38;5;213m',GRAY:'\x1b[38;5;244m',GREEN:'\x1b[38;5;82m',
+ RED:'\x1b[38;5;196m',YELLOW:'\x1b[38;5;226m',ORANGE:'\x1b[38;5;208m',
+ PURPLE:'\x1b[38;5;141m',WHITE:'\x1b[38;5;231m'
+};
+function learningLogColor(level,message=''){
+ const text=String(message).toUpperCase();
+ if(level==='SKILL-USE')return /FAILED|ERROR/.test(text)?LOG_COLORS.RED:LOG_COLORS.GREEN;
+ if(level==='SKILL-SYNTH')return /REJECTED/.test(text)?LOG_COLORS.RED:/UPDATED/.test(text)?LOG_COLORS.CYAN:LOG_COLORS.GREEN;
+ if(['SKILL-FAILURE','SKILL-ERROR','CYCLE-FAIL','TIMER-ERROR','FILE-WARN','DROP'].includes(level))return LOG_COLORS.RED;
+ if(['SKILL-INVALID','VALIDATION-ISSUE'].includes(level))return LOG_COLORS.ORANGE;
+ if(['RATE-LIMIT','RETRY','SEARCH-ERROR','DISCOVERY-PAUSE'].includes(level))return LOG_COLORS.YELLOW;
+ if(['SEARCH','SEARCH-RESULT','DISCOVERY'].includes(level))return LOG_COLORS.BLUE;
+ if(['QUEUE','REPO','TREE','REPO-DONE'].includes(level))return LOG_COLORS.MAGENTA;
+ if(['FILE'].includes(level))return LOG_COLORS.GRAY;
+ if(['CHECKPOINT','MEMORY','PATTERN'].includes(level))return LOG_COLORS.PURPLE;
+ if(level==='CYCLE-DONE')return /skill_failures=[1-9]|validation_issues=[1-9]|errors=[1-9]/.test(text)?LOG_COLORS.YELLOW:LOG_COLORS.GREEN;
+ if(['CYCLE-START','SCHEDULER','LOOP-NEXT','SLEEP','BOOT','LEGEND'].includes(level))return LOG_COLORS.CYAN;
+ if(['SKILLS-READY','SKILLS-UPGRADED','SKILL-METRICS'].includes(level))return LOG_COLORS.WHITE;
+ return LOG_COLORS.WHITE;
+}
+function formatLearningLog(level,message,withColor=true){
+ const line='[PIKA LEARN]['+new Date().toISOString().slice(11,19)+']['+level+'] '+message;
+ if(!withColor||process.env.NO_COLOR!==undefined)return line;
+ return learningLogColor(level,message)+line+LOG_COLORS.RESET;
+}
+function log(level,message){
+ const plain=formatLearningLog(level,message,false);
+ console.log(formatLearningLog(level,message,true));
+ fs.ensureDir(DATA).then(()=>fs.appendFile(TEXT_LOG,plain+'\n')).catch(()=>{});
+}
 function setStatus(patch){runtimeStatus={...runtimeStatus,...patch,updated_at:new Date().toISOString()};}
 function retryAtFromHeaders(response,now=Date.now()){const retry=Number(response.headers.get('retry-after')||0),remaining=response.headers.get('x-ratelimit-remaining'),reset=Number(response.headers.get('x-ratelimit-reset')||0);if(retry>0)return now+retry*1000+1500;if(remaining==='0'&&reset>0)return Math.max(now+60000,reset*1000+2000);return now+60000;}
 async function getJson(url){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);try{const response=await fetch(url,{headers,signal:controller.signal});if(!response.ok){const body=await response.text().catch(()=>'');let message=body;try{message=JSON.parse(body).message||body;}catch(_){}const isRate=[403,429].includes(response.status)&&(/rate limit|secondary rate|abuse|temporarily blocked/i.test(message)||response.headers.get('x-ratelimit-remaining')==='0'||response.status===429);if(isRate)throw new GitHubRateLimitError('GitHub '+response.status+' rate limit: '+String(message).slice(0,240),retryAtFromHeaders(response),{status:response.status,remaining:response.headers.get('x-ratelimit-remaining'),reset:response.headers.get('x-ratelimit-reset'),retryAfter:response.headers.get('retry-after'),resource:response.headers.get('x-ratelimit-resource')});throw new Error('GitHub HTTP '+response.status+': '+String(message).slice(0,240));}return await response.json();}finally{clearTimeout(timer);}}
