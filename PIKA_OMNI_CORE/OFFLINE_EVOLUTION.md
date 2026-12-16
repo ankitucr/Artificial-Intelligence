@@ -32,6 +32,15 @@
 - This is genuine autonomous candidate selection, module generation, self-testing, registration and immediate use, but it is not unrestricted invention of arbitrary algorithms. Repository code remains untrusted input and is never copied into or executed as a skill.
 - New terminal events: `[SKILL-SYNTH] CREATED/REJECTED`. Cycle reports include `skills_created`.
 
+
+## Terminal observability and skill quality metrics
+- Terminal output uses category colours: cyan for scheduler/cycles, blue for GitHub discovery, magenta for repository/queue work, grey for file scans, green for successful skill use and skill creation, red for execution failures, orange for invalid-source/validation issues, purple for checkpoints and memory, and white for per-skill metrics.
+- The colour legend is printed when the scheduler starts. `NO_COLOR=1` disables ANSI colours.
+- `data/repo_learning.log` remains plain text without ANSI escape codes so it can be searched, parsed and tailed safely.
+- Each completed cycle includes `skill_metrics` grouped by skill: run count, successful executions, failed executions, invalid source count, average duration in milliseconds and execution success rate.
+- The terminal prints a separate `[SKILL-METRICS]` line for each skill, while `[CYCLE-DONE]` reports overall files, skills, creations, failures, validation issues, queue size and duration.
+- Invalid source detected by the validator is counted separately from a skill execution failure: a validator can run successfully and correctly report invalid source.
+
 ## GitHub rate limits
 Anonymous public REST API access has a small per-IP request budget. PIKA therefore uses serial requests, one search page per cycle, a small repository batch, checkpointing and response-header-aware backoff. An optional personal token can be supplied locally as `GITHUB_TOKEN=...` in `.env`; it is never committed to GitHub. This token only authenticates public GitHub API requests and is not an LLM key.
 
