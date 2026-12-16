@@ -23,6 +23,7 @@ const LOG_COLORS={
 function learningLogColor(level,message=''){
  const text=String(message).toUpperCase();
  if(level==='SKILL-USE')return /FAILED|ERROR/.test(text)?LOG_COLORS.RED:LOG_COLORS.GREEN;
+ if(level==='SOURCE-SEARCH')return LOG_COLORS.BLUE;
  if(level==='SKILL-SYNTH')return /REJECTED/.test(text)?LOG_COLORS.RED:/UPDATED/.test(text)?LOG_COLORS.CYAN:LOG_COLORS.GREEN;
  if(['SKILL-FAILURE','SKILL-ERROR','CYCLE-FAIL','TIMER-ERROR','DROP'].includes(level))return LOG_COLORS.RED;
  if(level==='FILE-WARN')return LOG_COLORS.YELLOW;
@@ -343,7 +344,7 @@ if(queue.length<3&&discoveryDue){
 }else if(queue.length>=3)log('DISCOVERY','Queue has '+queue.length+' repositories; discovery deferred until queue falls below 3.');
 else log('DISCOVERY-PAUSE','Multi-provider discovery interval '+PROVIDER_DISCOVERY_MINUTES+'m has not elapsed; saved queue work remains available.');
 let registry=await readRegistry();const precompiled=await compileSkillModules(registry);report.skill_modules=precompiled.total_count||precompiled.count;const synthesizer=require('./skill_synthesizer');const bootstrapSynthesis=await synthesizer.synthesizeSkills([],registry);report.skills_updated+=bootstrapSynthesis.updated.length;if(bootstrapSynthesis.updated.length){await fs.writeJson(REGISTRY,registry,{spaces:2});log('SKILLS-UPGRADED','Updated '+bootstrapSynthesis.updated.length+' existing synthesized skill module(s) before repository processing.');}if(precompiled.count)log('SKILLS-READY','Loaded '+(precompiled.total_count||precompiled.count)+' deterministic local skill modules ('+precompiled.count+' reviewed base).');let processedRepositories=0,attemptedRepositories=0;
-while(processedRepositories<MAX_REPOS&&attemptedRepositories<queue.length+MAX_REPOS&&queue.length){
+while(processedRepositories<MAX_REPOS&&attemptedRepositories<MAX_REPOS&&queue.length){
  const repoIndex=queue.findIndex(item=>providerIsAvailable(item,state));
  if(repoIndex<0){
   const waiting=ENABLED_PROVIDERS.filter(provider=>providerCooldownUntil(state,provider)>Date.now());
