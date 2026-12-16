@@ -12,7 +12,7 @@ const RECIPES={
  research_python_api_surface:{
   name:'Python API Surface Mapper',
   capability:'Map Python public functions, classes and imported modules from studied source.',
-  matches:f=>/\.py$/i.test(f.file)&&((f.functions||[]).length+(f.classes||[]).length>=2),
+  matches:f=>/(test|spec)/i.test(f.file)&&/(assert|expect|describe|it\s*\(|test\s*\()/i.test(f._source||''),
   source:`'use strict';
 function run(input={}) {
  const source=String(input.source||'');
