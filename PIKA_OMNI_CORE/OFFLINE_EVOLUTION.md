@@ -57,3 +57,25 @@ PIKA_LEARNING_REPOS_PER_CYCLE=2
 PIKA_LEARNING_FILES_PER_REPO=6
 PIKA_LEARNING_VERBOSE=1
 ```
+
+
+## Continuous Study → Skill → Use Loop
+
+The background scheduler runs a complete loop rather than only indexing repositories:
+1. Search public GitHub topics on a separate 15-minute discovery cadence.
+2. Process the persistent repository queue in small batches and inspect relevant JavaScript/Python source as data.
+3. Update skill examples and learned source-pattern records with repository, file, source hash and tags.
+4. Compile the reviewed local skill templates.
+5. Execute the matching local skill against the inspected source (JavaScript: AST, syntax validation and static performance; Python: function/class/import structure).
+6. Append each execution result, duration, source repository and file to `data/skill_usage.jsonl`; append compact learned pattern records to `data/learned_patterns.json`.
+7. Continue processing pending queue work. With no GitHub token, the queue poll is deliberately slower (120 seconds) to respect unauthenticated API limits; with a token it polls every 10 seconds. When idle, it waits for the configured interval.
+
+### Observability endpoints
+- `GET /api/learning-dashboard`: one view of loop state, queue, skill counters, recent uses and learned patterns.
+- `GET /api/learning-logs?limit=60`: chronological console-style learning log lines, newest first.
+- `GET /api/skills`: each skill's capability, compiled state, learned examples and execution count.
+- `GET /api/skill-usage?limit=60`: per-run execution records and source references.
+
+Terminal logs include `[REPO]`, `[FILE]`, `[SKILL-USE]`, `[SKILL-ERROR]`, `[CHECKPOINT]` and `[LOOP-NEXT]` events.
+
+Safety boundary: source fetched from public repositories is never executed. It is parsed as data; only PIKA's reviewed local templates execute. The Python structural scanner is not a full Python parser or syntax validator. Skill runs are deterministic inspections, not proof that third-party code is correct or safe.
