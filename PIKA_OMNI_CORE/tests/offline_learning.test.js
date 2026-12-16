@@ -138,4 +138,8 @@ test('compiler generates runnable deterministic local skill modules',async()=>{
  assert.equal(esmAst.result.functionCount,1);
  const esmValid=require(validatePath).run({source:esm,file:'sample.mjs'});
  assert.equal(esmValid.result.valid,true);
+ const performancePath=path.join(dir,'research_performance.js');
+ const performance=require(performancePath).run({source:esm,file:'sample.mjs'});
+ assert.equal(performance.success,true);
+ assert.equal(performance.result.awaits,2);
 });
