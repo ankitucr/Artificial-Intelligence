@@ -73,7 +73,7 @@ test('learning cycle runs local skills against studied JS and Python source',asy
 test('autonomous synthesizer creates, self-tests and immediately uses evidence-matched skills',async()=>{
  const registry={skills:[],sources:[]};
  const findings=[
-  {repo:'example/python',file:'src/api.py',url:'https://github.com/example/python/blob/main/src/api.py',hash:'py-api',functions:[{name:'load'},{name:'save'}],classes:[{name:'Worker'}],_source:'import os\\ndef load():\\n return os.getcwd()\\nclass Worker:\\n pass'},
+  {repo:'example/python',file:'src/api.py',url:'https://github.com/example/python/blob/main/src/api.py',hash:'py-api',functions:[{name:'load'},{name:'save'}],classes:[{name:'Worker'}],_source:'import os\ndef load():\n return os.getcwd()\nclass Worker:\n pass'},
   {repo:'example/js',file:'src/async.js',url:'https://github.com/example/js/blob/main/src/async.js',hash:'js-async',_source:'async function load(){ await Promise.resolve(1); }'},
   {repo:'example/tests',file:'tests/agent.test.js',url:'https://github.com/example/tests/blob/main/tests/agent.test.js',hash:'js-test',_source:'const test=require("node:test"); test("works",()=>{ assert.ok(true); });'}
  ];
@@ -83,6 +83,7 @@ test('autonomous synthesizer creates, self-tests and immediately uses evidence-m
  const usage=await useSynthesizedSkills(findings,registry);
  assert.equal(usage.length,3);
  assert.ok(usage.every(event=>event.success));
+ assert.ok(usage[0].summary.includes('symbolCount'));
  assert.ok(registry.skills.every(skill=>skill.uses===1));
 });
 
