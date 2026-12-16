@@ -7,13 +7,13 @@
 - A separate persistent work queue prevents repository candidates from disappearing when a cycle stops or the process is restarted.
 
 ## Repository learning loop
-1. Search one public GitHub topic page per cycle and rotate across eight topics and up to five pages per topic.
-2. Keep discovered repositories in `data/repo_learning_queue.json`.
-3. Process a small batch (default two repositories) per cycle; checkpoint after every successful repository.
-4. Inspect a bounded number of source files (default six per repository) using Acorn for JavaScript and a non-executing indentation-aware structure scanner for Python. Python scanning reports functions, classes and imports; it does not claim full Python syntax validation.
-5. Save source references, hashes, tags and function metadata to `data/skills_registry.json`.
-6. If GitHub returns a rate-limit 403/429, stop API requests, save the queue and resume after the reset/backoff window. Search-endpoint throttling does not prevent processing already queued repositories.
-7. The server repeats the learning cycle every 15 minutes by default. Configure with `PIKA_LEARNING_INTERVAL_MINUTES`. This is continuous resumable work, not an unbounded tight loop.
+1. Rotate public repository discovery across GitHub, GitLab, Hugging Face Hub and Codeberg/Forgejo. Hugging Face discovery rotates model, Space and dataset repositories. Configure providers with `PIKA_PUBLIC_CODE_SOURCES`.
+2. Rotate across eight engineering topics and keep all discovered repositories in `data/repo_learning_queue.json`, including provider, repository type, revision, source URL and license metadata where available.
+3. Process a small batch (default two repositories) per cycle; checkpoint after every successful repository. Queue identity is provider-qualified so two hosts can contain the same namespace/repository name without colliding.
+4. Inspect a bounded number of source files (default six per repository) using Acorn for JavaScript and a non-executing indentation-aware structure scanner for Python. Python scanning reports functions, classes and imports; it does not claim full Python syntax validation. Empty files and files larger than 180 KB are skipped with explicit log events.
+5. Save source references, provider, license where available, hashes, tags and function metadata to `data/skills_registry.json`. Public source code is treated as untrusted evidence and is never executed.
+6. Each provider has an independent persisted cooldown with exponential backoff. A GitHub 403/429 does not block GitLab, Hugging Face or Codeberg; a limited provider's queued repositories remain saved while available providers continue. Public APIs can still impose their own quotas, so the system backs off rather than bypassing them.
+7. With no GitHub token, pending queue work is polled every 30 seconds. Public-provider discovery runs every five minutes by default, subject to queue depth and cooldown. The server also uses `PIKA_LEARNING_INTERVAL_MINUTES` for idle waits. This is continuous resumable work, not an unbounded tight loop.
 
 ## Skill generation and execution
 - `services/skill_compiler.js` writes reviewed deterministic skill templates into `data/generated_skills/`.
@@ -37,12 +37,19 @@
 - Terminal output uses category colours: cyan for scheduler/cycles, blue for GitHub discovery, magenta for repository/queue work, grey for file scans, green for successful skill use and skill creation, red for execution failures, orange for invalid-source/validation issues, purple for checkpoints and memory, and white for per-skill metrics.
 - The colour legend is printed when the scheduler starts. `NO_COLOR=1` disables ANSI colours.
 - `data/repo_learning.log` remains plain text without ANSI escape codes so it can be searched, parsed and tailed safely.
+- Skill failures, invalid source files, empty source files and oversized files are separate outcomes so skipped or rejected input does not inflate skill failure rates.
 - Each completed cycle includes `skill_metrics` grouped by skill: run count, successful executions, failed executions, invalid source count, average duration in milliseconds and execution success rate.
 - The terminal prints a separate `[SKILL-METRICS]` line for each skill, while `[CYCLE-DONE]` reports overall files, skills, creations, failures, validation issues, queue size and duration.
 - Invalid source detected by the validator is counted separately from a skill execution failure: a validator can run successfully and correctly report invalid source.
 
-## GitHub rate limits
-Anonymous public REST API access has a small per-IP request budget. PIKA therefore uses serial requests, one search page per cycle, a small repository batch, checkpointing and response-header-aware backoff. An optional personal token can be supplied locally as `GITHUB_TOKEN=...` in `.env`; it is never committed to GitHub. This token only authenticates public GitHub API requests and is not an LLM key.
+## Public source providers and quotas
+- GitHub: repository search/tree and raw source files. `GITHUB_TOKEN` is optional and is sent only to `api.github.com`; it is never forwarded to other hosts.
+- GitLab.com: public project search, repository tree and raw file endpoints. Public projects do not require a personal token.
+- Hugging Face Hub: public models, Spaces and datasets are searched in rotation. Repository trees are read through the Hub API and text sources through `resolve` URLs. Public repositories do not require an HF token.
+- Codeberg/Forgejo: public repository search, Git trees and raw file endpoints. The adapter uses the Forgejo-compatible public API.
+- The provider list is configurable with `PIKA_PUBLIC_CODE_SOURCES=github,gitlab,huggingface,codeberg`. `PIKA_PROVIDER_DISCOVERY_MINUTES=5` controls the discovery cadence; minimum is three minutes.
+- Public APIs are not unlimited. When one responds with 403/429 rate limiting, PIKA stores that provider's cooldown and exponential backoff (up to one hour), retains queued repositories and continues with other providers. If every configured provider is limited, it waits and resumes later. PIKA does not use rotating proxies or try to evade provider limits.
+- This offline learning pipeline does not consume LLM prompt tokens. Optional provider credentials affect only the provider that owns them; the current public adapters work without Hugging Face or GitLab credentials.
 
 ## Evolution safety
 - Learning, queue updates, skill compilation and skill execution require no owner approval.
@@ -80,8 +87,8 @@ PIKA_LEARNING_VERBOSE=1
 ## Continuous Study → Skill → Use Loop
 
 The background scheduler runs a complete loop rather than only indexing repositories:
-1. Search public GitHub topics on a separate 15-minute discovery cadence.
-2. Process the persistent repository queue in small batches and inspect relevant JavaScript/Python source as data.
+1. Search configured public code providers on a separate provider-discovery cadence: GitHub, GitLab, Hugging Face (models/Spaces/datasets) and Codeberg/Forgejo.
+2. Process the persistent cross-provider repository queue in small batches and inspect relevant JavaScript/Python source as data. Per-provider rate-limit cooldowns never discard queued work.
 3. Update skill examples and learned source-pattern records with repository, file, source hash and tags.
 4. Compile the reviewed local skill templates.
 5. Execute the matching local skill against the inspected source (JavaScript: AST, syntax validation and static performance; Python: function/class/import structure). Also run continual-learning concept extraction and repository-research against the growing local index for each studied batch. When a previously indexed source file changes, run code-evolution comparison against its bounded local snapshot.
@@ -94,7 +101,7 @@ The background scheduler runs a complete loop rather than only indexing reposito
 - `GET /api/skills`: each skill's capability, compiled state, learned examples and execution count.
 - `GET /api/skill-usage?limit=60`: per-run execution records and source references.
 
-Terminal logs include `[REPO]`, `[FILE]`, `[SKILL-USE]`, `[SKILL-ERROR]`, `[CHECKPOINT]` and `[LOOP-NEXT]` events.
+Terminal logs include `[SOURCE-SEARCH]`, `[SOURCE-COOLDOWN]`, `[REPO]`, `[FILE]`, `[FILE-SKIP]`, `[SKILL-USE]`, `[SKILL-FAILURE]`, `[SKILL-METRICS]`, `[CHECKPOINT]` and `[LOOP-NEXT]` events. Provider and license attribution are retained with source evidence.
 
 Safety boundary: source fetched from public repositories is never executed. It is parsed as data; only PIKA's reviewed local templates execute. The Python structural scanner is not a full Python parser or syntax validator. Skill runs are deterministic inspections, not proof that third-party code is correct or safe.
 
@@ -105,3 +112,4 @@ Safety boundary: source fetched from public repositories is never executed. It i
 - Existing synthesized modules carry a recipe version. At the start of each learning cycle, PIKA self-tests and upgrades stale modules atomically, preserving usage counts and source examples; this also runs when the repository queue is empty.
 - Every synthesized execution records elapsed time, file, repository, result and error in the JSONL usage log.
 - Failed skill runs are accumulated under `last_report.skill_failures`, logged as `[SKILL-FAILURE]`, and cause cycle status `completed_with_warnings`. They remain separate from repository/network errors.
+- Invalid JavaScript is sent to the syntax validator without also counting AST and performance parse failures. Empty source files and oversized source files are marked as skipped, not failed skill executions.
