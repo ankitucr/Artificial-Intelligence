@@ -97,7 +97,7 @@ async function synthesizeSkills(findings,registry){
    await fs.remove(tempPath);
    if(!checked||checked.success!==true||!checked.result) throw new Error('candidate self-test failed');
    await fs.writeFile(temp,recipe.source,'utf8');
-   delete require.cache[require.resolve(modulePath)];
+   if(await fs.pathExists(modulePath)) delete require.cache[require.resolve(modulePath)];
    await fs.rename(temp,modulePath);
    const entry={id,name:recipe.name,capability:recipe.capability,uses:0,examples:evidence.map(f=>({repo:f.repo,file:f.file,url:f.url,hash:f.hash})),created_by:'pika-autonomous-skill-synthesizer',created_at:new Date().toISOString(),version:1,self_test:'passed',recipe_id:id};
    registry.skills.push(entry);known.set(id,entry);created.push(entry);
