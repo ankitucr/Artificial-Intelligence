@@ -619,6 +619,65 @@ app.get('/api/learning-status', async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
+// ── LEARNING OBSERVABILITY: repo study, skill creation and skill execution ──
+async function readJsonlTail(file, limit) {
+    const raw = await fs.readFile(file, 'utf8').catch(() => '');
+    return raw.split('\\n').filter(Boolean).slice(-limit).reverse().map(line => {
+        try { return JSON.parse(line); } catch (_) { return { raw: line }; }
+    });
+}
+app.get('/api/learning-logs', async (req, res) => {
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 60));
+    try {
+        const file = path.join(DATA_DIR, 'repo_learning.log');
+        const raw = await fs.readFile(file, 'utf8').catch(() => '');
+        res.json({ count: Math.min(limit, raw.split('\\n').filter(Boolean).length), logs: raw.split('\\n').filter(Boolean).slice(-limit).reverse() });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+app.get('/api/skills', async (req, res) => {
+    try {
+        const registry = await fs.readJson(path.join(DATA_DIR, 'skills_registry.json')).catch(() => ({ skills: [], sources: [] }));
+        const manifest = await fs.readJson(path.join(DATA_DIR, 'generated_skills/manifest.json')).catch(() => ({ modules: [] }));
+        const compiled = new Set((manifest.modules || []).map(item => item.id));
+        res.json({
+            total: (registry.skills || []).length,
+            compiled: compiled.size,
+            skills: (registry.skills || []).map(skill => ({
+                id: skill.id, name: skill.name, capability: skill.capability,
+                compiled: compiled.has(skill.id), learnedExamples: skill.learned_examples || 0,
+                executions: skill.uses || 0, lastUsedAt: skill.last_used_at || null,
+                lastResult: skill.last_result || null, examples: (skill.examples || []).slice(-5)
+            }))
+        });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+app.get('/api/skill-usage', async (req, res) => {
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 60));
+    try {
+        const [usage, patterns] = await Promise.all([
+            readJsonlTail(path.join(DATA_DIR, 'skill_usage.jsonl'), limit),
+            fs.readJson(path.join(DATA_DIR, 'learned_patterns.json')).catch(() => ({ items: [] }))
+        ]);
+        res.json({ totalEvents: usage.length, usage, learnedPatterns: (patterns.items || []).slice(-limit).reverse() });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+app.get('/api/learning-dashboard', async (req, res) => {
+    try {
+        const state = await fs.readJson(path.join(DATA_DIR, 'repo_learning_state.json')).catch(() => ({}));
+        const queue = await fs.readJson(path.join(DATA_DIR, 'repo_learning_queue.json')).catch(() => ({ pending: [] }));
+        const registry = await fs.readJson(path.join(DATA_DIR, 'skills_registry.json')).catch(() => ({ skills: [] }));
+        const usage = await readJsonlTail(path.join(DATA_DIR, 'skill_usage.jsonl'), 30);
+        const patterns = await fs.readJson(path.join(DATA_DIR, 'learned_patterns.json')).catch(() => ({ items: [] }));
+        res.json({
+            mode: 'model-free', loop: getLearningStatus(), cycle: state.cycle || 0,
+            queuePending: (queue.pending || []).length, repositoriesSeen: (state.seen || []).length,
+            lastReport: state.last_report || null,
+            skills: (registry.skills || []).map(skill => ({ id: skill.id, name: skill.name, learnedExamples: skill.learned_examples || 0, executions: skill.uses || 0, lastResult: skill.last_result || null })),
+            recentSkillUsage: usage, learnedPatterns: (patterns.items || []).slice(-30).reverse()
+        });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
 // ── STATUS (Enhanced) ──
 app.get('/api/status', async (req, res) => {
     await logRequest(req);
