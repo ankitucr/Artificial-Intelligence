@@ -101,14 +101,36 @@ test('autonomous synthesizer creates, self-tests and immediately uses evidence-m
   {repo:'example/js',file:'src/async.mjs',url:'https://github.com/example/js/blob/main/src/async.mjs',hash:'js-async',_source:'import { readFile } from "node:fs/promises";\nawait Promise.resolve();\nexport async function load(){ await Promise.resolve(1); }'},
   {repo:'example/tests',file:'tests/agent.test.js',url:'https://github.com/example/tests/blob/main/tests/agent.test.js',hash:'js-test',_source:'const test=require("node:test"); test("works",()=>{ assert.ok(true); });'}
  ];
- const created=await synthesizeSkills(findings,registry);
+ const synthesis=await synthesizeSkills(findings,registry);
+ const created=synthesis.created;
  assert.equal(created.length,3);
- assert.ok(created.every(skill=>skill.self_test==='passed'&&skill.created_by==='pika-autonomous-skill-synthesizer'));
+ assert.equal(synthesis.updated.length,0);
+ assert.ok(created.every(skill=>skill.self_test==='passed'&&skill.created_by==='pika-autonomous-skill-synthesizer'&&skill.recipe_version===2));
  const usage=await useSynthesizedSkills(findings,registry);
  assert.equal(usage.length,3);
  assert.ok(usage.every(event=>event.success));
  assert.ok(usage[0].summary.includes('symbolCount'));
  assert.ok(registry.skills.every(skill=>skill.uses===1));
+});
+
+test('existing synthesized skills upgrade their recipe without resetting learned usage',async()=>{
+ const dir=path.join(__dirname,'../data/generated_skills');
+ await fs.ensureDir(dir);
+ const modulePath=path.join(dir,'research_js_async_flow.js');
+ await fs.writeFile(modulePath,"module.exports={run(){return {success:true,result:{old:true}}}};",'utf8');
+ const registry={skills:[{id:'research_js_async_flow',name:'Old async skill',capability:'old',uses:17,version:1,recipe_version:1,created_by:'pika-autonomous-skill-synthesizer',examples:[{hash:'old-example'}]}],sources:[]};
+ const result=await synthesizeSkills([],registry);
+ assert.equal(result.created.length,0);
+ assert.equal(result.updated.length,1);
+ assert.equal(registry.skills[0].uses,17);
+ assert.equal(registry.skills[0].version,2);
+ assert.equal(registry.skills[0].recipe_version,2);
+ assert.ok(registry.skills[0].examples.some(item=>item.hash==='old-example'));
+ delete require.cache[require.resolve(modulePath)];
+ const esm='import { readFile } from "node:fs/promises";\nawait Promise.resolve();\nexport async function load(){ await Promise.resolve(1); }';
+ const refreshed=require(modulePath).run({source:esm,file:'sample.mjs'});
+ assert.equal(refreshed.success,true);
+ assert.equal(refreshed.result.awaitCount,2);
 });
 
 test('compiler generates runnable deterministic local skill modules',async()=>{
