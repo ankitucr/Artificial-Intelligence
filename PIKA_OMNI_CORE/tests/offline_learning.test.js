@@ -73,9 +73,9 @@ test('per-skill metrics report pass, failure, invalid-source and average duratio
  const ast=metrics.find(item=>item.skill==='research_ast_analysis');
  const validation=metrics.find(item=>item.skill==='research_validation');
  assert.equal(ast.runs,2);assert.equal(ast.succeeded,1);assert.equal(ast.failed,1);
- assert.equal(ast.avg_ms,7.5);assert.equal(ast.success_rate,50);
+ assert.equal(ast.avg_ms,7.5);assert.equal(ast.execution_success_rate,50);
  assert.equal(validation.invalid_sources,1);assert.equal(validation.failed,0);
- assert.equal(validation.success_rate,100);
+ assert.equal(validation.execution_success_rate,100);
 });
 
 test('learning log categories use distinct terminal colours while plain logs stay clean',()=>{
