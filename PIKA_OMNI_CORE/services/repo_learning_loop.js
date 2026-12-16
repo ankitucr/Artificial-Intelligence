@@ -7,9 +7,9 @@ const DATA=path.join(__dirname,'../data'),REGISTRY=path.join(DATA,'skills_regist
 const TOPICS=['autonomous code evolution','self improving software','static analysis javascript','repository mining code intelligence','continual learning software agents','program synthesis testing','software agent memory planning','incremental learning algorithms'];
 const DENY=/\.env|secret|token|credential|private|key\.pem|id_rsa/i,VERBOSE=process.env.PIKA_LEARNING_VERBOSE!=='0';
 const MAX_REPOS=Math.max(1,Math.min(4,Number(process.env.PIKA_LEARNING_REPOS_PER_CYCLE||2))),MAX_FILES=Math.max(1,Math.min(8,Number(process.env.PIKA_LEARNING_FILES_PER_REPO||6))),INTERVAL_MINUTES=Math.max(5,Number(process.env.PIKA_LEARNING_INTERVAL_MINUTES||15)),TOKEN=(process.env.GITHUB_TOKEN||'').trim();
-const QUEUE_POLL_MS=TOKEN?10000:120000;
+const QUEUE_POLL_MS=TOKEN?10000:30000;
 const ENABLED_PROVIDERS=publicSources.parseList(process.env.PIKA_PUBLIC_CODE_SOURCES||'github,gitlab,huggingface,codeberg');
-const PROVIDER_DISCOVERY_MINUTES=Math.max(5,Number(process.env.PIKA_PROVIDER_DISCOVERY_MINUTES||15));
+const PROVIDER_DISCOVERY_MINUTES=Math.max(3,Number(process.env.PIKA_PROVIDER_DISCOVERY_MINUTES||5));
 let busy=false;
 let runtimeStatus={status:'idle',phase:'idle',started_at:null,updated_at:new Date().toISOString(),topic:null,repository:null,files_done:0,files_total:0,repositories_done:0,queue_pending:0,blocked_until:null,message:'Waiting for first cycle'};
 class GitHubRateLimitError extends Error{constructor(message,retryAt,details={}){super(message);this.name='GitHubRateLimitError';this.retryAt=retryAt;this.details=details;}}
@@ -136,6 +136,22 @@ function providerCooldownUntil(state,provider){
 }
 function providerIsAvailable(repo,state,now=Date.now()){
  return providerCooldownUntil(state,repo.provider||'github')<=now;
+}
+function applyProviderCooldown(state,provider,retryAt){
+ state.provider_cooldowns=state.provider_cooldowns||{};
+ state.provider_backoff_attempts=state.provider_backoff_attempts||{};
+ const attempt=(Number(state.provider_backoff_attempts[provider])||0)+1;
+ state.provider_backoff_attempts[provider]=attempt;
+ const backoffMs=Math.min(60*60*1000,60000*Math.pow(2,Math.min(attempt-1,6)));
+ const until=Math.max(Number(retryAt)||0,Date.now()+backoffMs);
+ state.provider_cooldowns[provider]=until;
+ return{attempt,until,backoffMs};
+}
+function clearProviderCooldown(state,provider){
+ state.provider_cooldowns=state.provider_cooldowns||{};
+ state.provider_backoff_attempts=state.provider_backoff_attempts||{};
+ state.provider_cooldowns[provider]=0;
+ state.provider_backoff_attempts[provider]=0;
 }
 async function loadQueue(){return await fs.readJson(QUEUE).catch(()=>({pending:[],updated_at:null}));}
 async function saveQueue(queue){await fs.writeJson(QUEUE,{pending:queue,updated_at:new Date().toISOString()},{spaces:2});setStatus({queue_pending:queue.length});}
@@ -321,7 +337,7 @@ if(queue.length<3&&discoveryDue){
    report.already_indexed+=already;
    report.provider_discovery.push({provider,repo_type:discovered.repoType||null,found:repos.length,queued:added,already_seen:already});
    if(discovered.nextHfTypeCursor!==undefined)state.hf_type_cursor=discovered.nextHfTypeCursor;
-   state.provider_cooldowns[provider]=0;
+   clearProviderCooldown(state,provider);
    state.provider_cursor=(selected.index+1)%providerCount;
    state.topic_cursor=(topicIndex+1)%TOPICS.length;
    state.last_discovery_at=new Date().toISOString();
@@ -329,12 +345,11 @@ if(queue.length<3&&discoveryDue){
    log('SEARCH-RESULT','provider='+provider+' repo_type='+(discovered.repoType||'repository')+' candidates='+repos.length+' new_queue='+added+' already_seen='+already+' next_provider='+ENABLED_PROVIDERS[state.provider_cursor]);
   }catch(error){
    if(error instanceof GitHubRateLimitError){
-    const until=Math.max(Date.now()+60000,error.retryAt||0);
-    state.provider_cooldowns[provider]=until;
+    const cooldown=applyProviderCooldown(state,provider,error.retryAt),until=cooldown.until;
     state.provider_cursor=(selected.index+1)%providerCount;
     state.last_discovery_at=new Date().toISOString();
     report.provider_cooldowns.push(provider);
-    log('SOURCE-COOLDOWN',provider+' rate-limited until '+new Date(until).toISOString()+'; other public providers remain available.');
+    log('SOURCE-COOLDOWN',provider+' rate-limited until '+new Date(until).toISOString()+' | backoff_attempt='+cooldown.attempt+' | backoff_seconds='+Math.round(cooldown.backoffMs/1000)+'; other public providers remain available.');
    }else{
     report.errors.push(provider+' discovery '+topic+': '+error.message);
     state.provider_cursor=(selected.index+1)%providerCount;
@@ -360,6 +375,7 @@ while(processedRepositories<MAX_REPOS&&attemptedRepositories<MAX_REPOS&&queue.le
  log('QUEUE','Processing '+provider+':'+repo.full_name+' | remaining queue='+queue.length);
  try{
   const findings=await studyRepository(repo,report);
+  clearProviderCooldown(state,provider);
   accountRepositoryResult(report,findings);
   registry=compileSkills(findings,registry);
   const generated=await compileSkillModules(registry);
@@ -383,13 +399,11 @@ while(processedRepositories<MAX_REPOS&&attemptedRepositories<MAX_REPOS&&queue.le
   log('CHECKPOINT','Saved '+provider+':'+repo.full_name+' | files='+findings.length+' | relevant='+(findings.length>0)+' | skill modules='+report.skill_modules+' | synthesized='+createdSkills.created.length+' | updated='+createdSkills.updated.length+' | skill runs='+allSkillUsage.length+' | queue='+queue.length);
  }catch(error){
   if(error instanceof GitHubRateLimitError){
-   const limitedProvider=error.details?.provider||provider,until=Math.max(Date.now()+60000,error.retryAt||0);
-   state.provider_cooldowns=state.provider_cooldowns||{};
-   state.provider_cooldowns[limitedProvider]=until;
+   const limitedProvider=error.details?.provider||provider,cooldown=applyProviderCooldown(state,limitedProvider,error.retryAt),until=cooldown.until;
    queue.unshift(repo);
    report.provider_cooldowns.push(limitedProvider);
    await saveQueue(queue);await saveState(state);
-   log('SOURCE-COOLDOWN',limitedProvider+' rate-limited until '+new Date(until).toISOString()+'; queued work for other providers will continue.');
+   log('SOURCE-COOLDOWN',limitedProvider+' rate-limited until '+new Date(until).toISOString()+' | backoff_attempt='+cooldown.attempt+' | backoff_seconds='+Math.round(cooldown.backoffMs/1000)+'; queued work for other providers will continue.');
    continue;
   }
   repo.attempts=(repo.attempts||0)+1;
@@ -403,5 +417,5 @@ const generated=await compileSkillModules(registry);report.skill_modules=generat
 }catch(error){report.errors.push(error.message);report.duration_ms=Date.now()-started;setStatus({status:'failed',phase:'error',last_error:error.message,message:'Cycle failed: '+error.message});log('CYCLE-FAIL',error.stack||error.message);throw error;}finally{busy=false;}}
 function startRepoLearningLoop(options={}){const idleInterval=Math.max(5,Number(options.intervalMinutes||INTERVAL_MINUTES))*60000;if(global.__pikaRepoLearningTimer){log('SCHEDULER','Already registered.');return global.__pikaRepoLearningTimer;}log('SCHEDULER','Continuous learn-use loop registered. Sources='+ENABLED_PROVIDERS.join(',')+'; queue poll='+Math.round(QUEUE_POLL_MS/1000)+'s; discovery interval='+PROVIDER_DISCOVERY_MINUTES+'m; idle interval='+Math.round(idleInterval/60000)+'m.');log('LEGEND','CYAN=cycle/scheduler | BLUE=public-source discovery | MAGENTA=repository/queue | GRAY=file scan | GREEN=skill success/create | RED=skill failure | ORANGE=validation issue | PURPLE=checkpoint/memory | WHITE=skill metrics.');let stopped=false,timer=null;const schedule=delay=>{if(stopped)return;timer=setTimeout(async()=>{try{const report=await runLearningCycle();const q=await loadQueue();const pending=(q.pending||[]).length;const wait=pending>0?QUEUE_POLL_MS:idleInterval;log('LOOP-NEXT','Next cycle in '+Math.round(wait/1000)+'s | pending='+pending+' | skills used='+Number(report.skills_used||0)+' | skill runs='+Number(report.skill_runs||0));schedule(wait);}catch(error){log('TIMER-ERROR',error.message);schedule(Math.min(idleInterval,60000));}},delay);if(timer.unref)timer.unref();};schedule(3000);const handle={stop(){stopped=true;if(timer)clearTimeout(timer);},get active(){return !stopped;}};global.__pikaRepoLearningTimer=handle;return handle;}
 function getLearningStatus(){return{...runtimeStatus,running:busy,interval_minutes:INTERVAL_MINUTES,queue_poll_seconds:Math.round(QUEUE_POLL_MS/1000),discovery_interval_minutes:PROVIDER_DISCOVERY_MINUTES,public_sources:ENABLED_PROVIDERS,github_token_configured:!!TOKEN};}
-module.exports={runLearningCycle,startRepoLearningLoop,inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf,getLearningStatus,useLearnedSkills,recordSkillOutcomes,GitHubRateLimitError,summarizeSkillMetrics,formatLearningLog,learningLogColor};
+module.exports={runLearningCycle,startRepoLearningLoop,inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf,getLearningStatus,useLearnedSkills,recordSkillOutcomes,GitHubRateLimitError,summarizeSkillMetrics,formatLearningLog,learningLogColor,applyProviderCooldown,clearProviderCooldown};
 if(require.main===module)runLearningCycle().then(report=>console.log(JSON.stringify(report,null,2))).catch(error=>{console.error(error);process.exitCode=1;});
