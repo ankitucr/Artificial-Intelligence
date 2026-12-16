@@ -6,6 +6,7 @@ const path=require('path');
 const {tokens,similarity}=require('../core/offline_cognition');
 const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf,useLearnedSkills}=require('../services/repo_learning_loop');
 const {compileSkillModules}=require('../services/skill_compiler');
+const {synthesizeSkills,useSynthesizedSkills}=require('../services/skill_synthesizer');
 test('tokenizer normalizes Hinglish and code tokens',()=>{
  const got=tokens('PIKA code सीखो with Termux');
  assert.ok(got.includes('pika'));assert.ok(got.includes('code'));assert.ok(got.includes('termux'));
@@ -68,6 +69,23 @@ test('learning cycle runs local skills against studied JS and Python source',asy
  const registry=await fs.readJson(path.join(__dirname,'../data/skills_registry.json'));
  assert.ok(registry.skills.find(skill=>skill.id==='research_ast_analysis').uses>=1);
 });
+
+test('autonomous synthesizer creates, self-tests and immediately uses evidence-matched skills',async()=>{
+ const registry={skills:[],sources:[]};
+ const findings=[
+  {repo:'example/python',file:'src/api.py',url:'https://github.com/example/python/blob/main/src/api.py',hash:'py-api',functions:[{name:'load'},{name:'save'}],classes:[{name:'Worker'}],_source:'import os\\ndef load():\\n return os.getcwd()\\nclass Worker:\\n pass'},
+  {repo:'example/js',file:'src/async.js',url:'https://github.com/example/js/blob/main/src/async.js',hash:'js-async',_source:'async function load(){ await Promise.resolve(1); }'},
+  {repo:'example/tests',file:'tests/agent.test.js',url:'https://github.com/example/tests/blob/main/tests/agent.test.js',hash:'js-test',_source:'const test=require("node:test"); test("works",()=>{ assert.ok(true); });'}
+ ];
+ const created=await synthesizeSkills(findings,registry);
+ assert.equal(created.length,3);
+ assert.ok(created.every(skill=>skill.self_test==='passed'&&skill.created_by==='pika-autonomous-skill-synthesizer'));
+ const usage=await useSynthesizedSkills(findings,registry);
+ assert.equal(usage.length,3);
+ assert.ok(usage.every(event=>event.success));
+ assert.ok(registry.skills.every(skill=>skill.uses===1));
+});
+
 test('compiler generates runnable deterministic local skill modules',async()=>{
  const skills=['research_ast_analysis','research_validation','research_code_evolution','research_continual_learning','research_repository_research','research_performance','research_python_structure'].map(id=>({id,name:id,examples:[]}));
  const result=await compileSkillModules({skills});
