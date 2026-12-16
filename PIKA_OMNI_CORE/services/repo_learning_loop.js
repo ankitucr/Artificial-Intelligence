@@ -33,7 +33,7 @@ function learningLogColor(level,message=''){
  if(['SOURCE-SEARCH','SEARCH','SEARCH-RESULT','DISCOVERY'].includes(level))return LOG_COLORS.BLUE;
  
  if(['QUEUE','REPO','TREE','REPO-DONE'].includes(level))return LOG_COLORS.MAGENTA;
- if(['FILE'].includes(level))return LOG_COLORS.GRAY;
+ if(['FILE','FILE-SKIP'].includes(level))return LOG_COLORS.GRAY;
  if(['CHECKPOINT','MEMORY','PATTERN'].includes(level))return LOG_COLORS.PURPLE;
  if(level==='CYCLE-DONE')return /SKILL_FAILURES=[1-9]|VALIDATION_ISSUES=[1-9]|ERRORS=[1-9]/.test(text)?LOG_COLORS.YELLOW:LOG_COLORS.GREEN;
  if(['CYCLE-START','SCHEDULER','LOOP-NEXT','SLEEP','BOOT','LEGEND'].includes(level))return LOG_COLORS.CYAN;
@@ -280,7 +280,7 @@ function summarizeSkillMetrics(events){
  const bySkill=new Map();
  for(const event of events||[]){
   const id=event?.skill||'unknown';
-  const row=bySkill.get(id)||{skill:id,runs:0,succeeded:0,failed:0,invalid_sources:0,total_ms:0,avg_ms:0,success_rate:0};
+  const row=bySkill.get(id)||{skill:id,runs:0,succeeded:0,failed:0,invalid_sources:0,total_ms:0,avg_ms:0,execution_success_rate:0};
   row.runs++;
   if(event?.success===false)row.failed++;
   else row.succeeded++;
@@ -290,7 +290,7 @@ function summarizeSkillMetrics(events){
  }
  return [...bySkill.values()].map(row=>{
   row.avg_ms=Number((row.total_ms/Math.max(1,row.runs)).toFixed(2));
-  row.success_rate=Number((row.succeeded/Math.max(1,row.runs)*100).toFixed(1));
+  row.execution_success_rate=Number((row.succeeded/Math.max(1,row.runs)*100).toFixed(1));
   delete row.total_ms;
   return row;
  }).sort((a,b)=>b.runs-a.runs||a.skill.localeCompare(b.skill));
@@ -298,7 +298,7 @@ function summarizeSkillMetrics(events){
 function logSkillMetrics(metrics){
  if(!metrics?.length){log('SKILL-METRICS','No skill executions in this cycle.');return;}
  for(const item of metrics){
-  log('SKILL-METRICS',item.skill+' | runs='+item.runs+' passed='+item.succeeded+' failed='+item.failed+' invalid_sources='+item.invalid_sources+' success_rate='+item.success_rate+'% avg='+item.avg_ms+'ms');
+  log('SKILL-METRICS',item.skill+' | runs='+item.runs+' passed='+item.succeeded+' failed='+item.failed+' invalid_sources='+item.invalid_sources+' execution_success_rate='+item.execution_success_rate+'% avg='+item.avg_ms+'ms');
  }
 }
 function recordSkillOutcomes(report,events){
@@ -314,7 +314,7 @@ function recordSkillOutcomes(report,events){
  return report.skill_failures.length+report.validation_issues.length;
 }
 async function pauseForRateLimit(error,queue,state,report){const until=Math.max(Date.now()+60000,error.retryAt||0);state.blocked_until=until;state.blocked_reason=error.message;report.paused=true;report.blocked_until=new Date(until).toISOString();await saveQueue(queue);await saveState(state);setStatus({status:'paused_rate_limit',phase:'waiting_for_github',blocked_until:report.blocked_until,message:'GitHub rate limit reached; queue saved and learning will resume automatically'});log('RATE-LIMIT','Requests paused until '+report.blocked_until+'; pending repositories='+queue.length+'. No queued work discarded.');}
-async function runLearningCycle(){if(busy){log('SKIP','Another learning cycle is already running.');return{skipped:true,reason:'cycle_busy'};}busy=true;const started=Date.now(),report={started_at:new Date().toISOString(),repositories:0,repositories_scanned:0,empty_repositories:0,repositories_found:0,already_indexed:0,files:0,empty_source_files:0,skipped_large_files:0,python_files:0,skills:0,skill_modules:0,skills_used:0,skills_created:0,skills_updated:0,skill_runs:0,provider_discovery:[],providers_studied:[],provider_cooldowns:[],skill_failures:[],validation_issues:[],errors:[]};let state,queue=[],cycleSkillEvents=[];try{await fs.ensureDir(DATA);state=await loadState();if(state.blocked_until&&Number(state.blocked_until)>Date.now()){const until=new Date(Number(state.blocked_until)).toISOString(),saved=await loadQueue();setStatus({status:'paused_rate_limit',phase:'waiting_for_github',blocked_until:until,queue_pending:saved.pending.length,message:'Waiting for GitHub rate limit reset'});log('RATE-LIMIT','Still paused until '+until+'. Work queue remains saved.');return{paused:true,blocked_until:until};}state.blocked_until=null;state.blocked_reason=null;const queueFile=await loadQueue();queue=Array.isArray(queueFile.pending)?queueFile.pending:[];const seen=new Set(state.seen||[]);setStatus({status:'running',phase:'initializing',started_at:report.started_at,topic:null,repository:null,files_done:0,files_total:0,queue_pending:queue.length,repositories_done:0,message:'Starting resumable learning cycle'});log('CYCLE-START','Queue='+queue.length+' | GitHub token='+(TOKEN?'configured':'not configured')+' | repo batch='+MAX_REPOS);
+async function runLearningCycle(){if(busy){log('SKIP','Another learning cycle is already running.');return{skipped:true,reason:'cycle_busy'};}busy=true;const started=Date.now(),report={started_at:new Date().toISOString(),repositories:0,repositories_scanned:0,empty_repositories:0,repositories_found:0,already_indexed:0,files:0,empty_source_files:0,skipped_large_files:0,python_files:0,skills:0,skill_modules:0,skills_used:0,skills_created:0,skills_updated:0,skill_runs:0,provider_discovery:[],providers_studied:[],provider_cooldowns:[],skill_failures:[],validation_issues:[],errors:[]};let state,queue=[],cycleSkillEvents=[];try{await fs.ensureDir(DATA);state=await loadState();if(state.blocked_until&&Number(state.blocked_until)>Date.now()){const until=new Date(Number(state.blocked_until)).toISOString(),saved=await loadQueue();setStatus({status:'paused_rate_limit',phase:'waiting_for_github',blocked_until:until,queue_pending:saved.pending.length,message:'Waiting for GitHub rate limit reset'});log('RATE-LIMIT','Still paused until '+until+'. Work queue remains saved.');return{paused:true,blocked_until:until};}state.blocked_until=null;state.blocked_reason=null;const queueFile=await loadQueue();queue=Array.isArray(queueFile.pending)?queueFile.pending:[];const seen=new Set(state.seen||[]);setStatus({status:'running',phase:'initializing',started_at:report.started_at,topic:null,repository:null,files_done:0,files_total:0,queue_pending:queue.length,repositories_done:0,message:'Starting resumable learning cycle'});log('CYCLE-START','Queue='+queue.length+' | GitHub token='+(TOKEN?'configured':'not configured; public source adapters need no token')+' | public sources='+ENABLED_PROVIDERS.join(',')+' | repo batch='+MAX_REPOS);
 const discoveryDue=!state.last_discovery_at||Date.now()-Date.parse(state.last_discovery_at)>=PROVIDER_DISCOVERY_MINUTES*60000;
 if(queue.length<3&&discoveryDue){
  state.provider_cooldowns=state.provider_cooldowns||{};
