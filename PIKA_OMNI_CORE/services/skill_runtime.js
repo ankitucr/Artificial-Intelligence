@@ -30,7 +30,14 @@ async function executeSkill(name,input={}){
    delete require.cache[require.resolve(modulePath)];
    const compiled=require(modulePath);
    if(typeof compiled.run!=='function')return{success:false,error:'Generated skill has no run() handler'};
-   return await compiled.run(normalized);
+   const result=await compiled.run(normalized);
+   const usage={at:new Date().toISOString(),repo:'local-chat',file:normalized.file||null,skill:skill.id,success:!!result?.success,summary:result?.result?JSON.stringify(result.result).slice(0,500):null,error:result?.error||null};
+   await fs.appendFile(path.join(DATA,'skill_usage.jsonl'),JSON.stringify(usage)+'\\n');
+   const registryPath=path.join(DATA,'skills_registry.json'),registry=await fs.readJson(registryPath).catch(()=>({skills:[]}));
+   const entry=(registry.skills||[]).find(item=>item.id===skill.id);
+   if(entry){entry.uses=(Number(entry.uses)||0)+1;entry.last_used_at=usage.at;entry.last_result=usage.success?'success':'failed';await fs.writeJson(registryPath,registry,{spaces:2});}
+   console.log('[PIKA SKILL USE] '+skill.id+' | '+(usage.success?'SUCCESS':'FAILED')+' | '+(usage.summary||usage.error||'no result'));
+   return result;
   }catch(error){return{success:false,error:'Skill execution failed: '+error.message};}
  }
  switch(name){
