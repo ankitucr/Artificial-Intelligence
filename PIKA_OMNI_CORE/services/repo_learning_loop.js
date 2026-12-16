@@ -145,6 +145,7 @@ function applyProviderCooldown(state,provider,retryAt){
  const backoffMs=Math.min(60*60*1000,60000*Math.pow(2,Math.min(attempt-1,6)));
  const until=Math.max(Number(retryAt)||0,Date.now()+backoffMs);
  state.provider_cooldowns[provider]=until;
+ setStatus({provider_cooldowns:{...(runtimeStatus.provider_cooldowns||{}),[provider]:until}});
  return{attempt,until,backoffMs};
 }
 function clearProviderCooldown(state,provider){
@@ -152,6 +153,7 @@ function clearProviderCooldown(state,provider){
  state.provider_backoff_attempts=state.provider_backoff_attempts||{};
  state.provider_cooldowns[provider]=0;
  state.provider_backoff_attempts[provider]=0;
+ setStatus({provider_cooldowns:{...(runtimeStatus.provider_cooldowns||{}),[provider]:0}});
 }
 async function loadQueue(){return await fs.readJson(QUEUE).catch(()=>({pending:[],updated_at:null}));}
 async function saveQueue(queue){await fs.writeJson(QUEUE,{pending:queue,updated_at:new Date().toISOString()},{spaces:2});setStatus({queue_pending:queue.length});}
