@@ -66,8 +66,8 @@ The background scheduler runs a complete loop rather than only indexing reposito
 2. Process the persistent repository queue in small batches and inspect relevant JavaScript/Python source as data.
 3. Update skill examples and learned source-pattern records with repository, file, source hash and tags.
 4. Compile the reviewed local skill templates.
-5. Execute the matching local skill against the inspected source (JavaScript: AST, syntax validation and static performance; Python: function/class/import structure).
-6. Append each execution result, duration, source repository and file to `data/skill_usage.jsonl`; append compact learned pattern records to `data/learned_patterns.json`.
+5. Execute the matching local skill against the inspected source (JavaScript: AST, syntax validation and static performance; Python: function/class/import structure). Also run continual-learning concept extraction and repository-research against the growing local index for each studied batch. When a previously indexed source file changes, run code-evolution comparison against its bounded local snapshot.
+6. Append each execution result, duration, source repository and file to `data/skill_usage.jsonl`; append compact learned pattern records to `data/learned_patterns.json`; retain up to 100 bounded source snapshots in `data/source_snapshots.json` for revision comparisons.
 7. Continue processing pending queue work. With no GitHub token, the queue poll is deliberately slower (120 seconds) to respect unauthenticated API limits; with a token it polls every 10 seconds. When idle, it waits for the configured interval.
 
 ### Observability endpoints
