@@ -2,7 +2,7 @@
 const fs=require('fs-extra'),path=require('path'),crypto=require('crypto'),acorn=require('acorn');
 const {compileSkillModules}=require('./skill_compiler');
 require('dotenv').config({path:path.join(__dirname,'../.env')});
-const DATA=path.join(__dirname,'../data'),REGISTRY=path.join(DATA,'skills_registry.json'),STATE=path.join(DATA,'repo_learning_state.json'),QUEUE=path.join(DATA,'repo_learning_queue.json'),LOG=path.join(DATA,'repo_learning.jsonl'),TEXT_LOG=path.join(DATA,'repo_learning.log'),USAGE_LOG=path.join(DATA,'skill_usage.jsonl'),PATTERNS=path.join(DATA,'learned_patterns.json');
+const DATA=path.join(__dirname,'../data'),REGISTRY=path.join(DATA,'skills_registry.json'),STATE=path.join(DATA,'repo_learning_state.json'),QUEUE=path.join(DATA,'repo_learning_queue.json'),LOG=path.join(DATA,'repo_learning.jsonl'),TEXT_LOG=path.join(DATA,'repo_learning.log'),USAGE_LOG=path.join(DATA,'skill_usage.jsonl'),PATTERNS=path.join(DATA,'learned_patterns.json'),SNAPSHOTS=path.join(DATA,'source_snapshots.json');
 const TOPICS=['autonomous code evolution','self improving software','static analysis javascript','repository mining code intelligence','continual learning software agents','program synthesis testing','software agent memory planning','incremental learning algorithms'];
 const DENY=/\.env|secret|token|credential|private|key\.pem|id_rsa/i,VERBOSE=process.env.PIKA_LEARNING_VERBOSE!=='0';
 const MAX_REPOS=Math.max(1,Math.min(4,Number(process.env.PIKA_LEARNING_REPOS_PER_CYCLE||2))),MAX_FILES=Math.max(1,Math.min(8,Number(process.env.PIKA_LEARNING_FILES_PER_REPO||6))),INTERVAL_MINUTES=Math.max(5,Number(process.env.PIKA_LEARNING_INTERVAL_MINUTES||15)),TOKEN=(process.env.GITHUB_TOKEN||'').trim();
@@ -103,6 +103,39 @@ async function useLearnedSkills(findings,registry){
    }
   }
  }
+ // Aggregate skills learn from the repository batch and search the growing local source index.
+ for(const id of ['research_continual_learning','research_repository_research']){
+  const skill=(registry.skills||[]).find(item=>item.id===id),modulePath=path.join(DATA,'generated_skills',id+'.js');
+  if(!skill||!await fs.pathExists(modulePath))continue;
+  const started=Date.now();
+  try{
+   delete require.cache[require.resolve(modulePath)];
+   const input=id==='research_continual_learning'
+    ?{records:findings.map(item=>({text:[item.repo,item.file,(item.tags||[]).join(' '),(item.functions||[]).map(fn=>fn.name).join(' ')].join(' ')}))}
+    :{sources:registry.sources||[],query:findings[0]?.repo||''};
+   const result=require(modulePath).run(input),event={at:new Date().toISOString(),repo:findings[0]?.repo||'learning-batch',file:null,skill:id,success:!!result?.success,duration_ms:Date.now()-started,summary:id==='research_continual_learning'?'records='+String(result?.result?.records||0)+', concepts='+(result?.result?.concepts||[]).length:'indexed='+String(result?.result?.indexedSources||0)+', matched='+String(result?.result?.matched||0),error:result?.error||null};
+   usage.push(event);await fs.appendFile(USAGE_LOG,JSON.stringify(event)+'\n');skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result=event.success?'success':'failed';log('SKILL-USE',id+' | '+event.summary);
+   if(id==='research_continual_learning'&&result?.result?.concepts?.length){for(const concept of result.result.concepts.slice(0,30))items.push({repo:event.repo,file:null,skill:id,tags:['continual-learning'],summary:concept.term+' frequency='+concept.count,observed_at:event.at,source_hash:'concept:'+concept.term});}
+  }catch(error){const event={at:new Date().toISOString(),repo:findings[0]?.repo||'learning-batch',file:null,skill:id,success:false,duration_ms:Date.now()-started,error:error.message};usage.push(event);await fs.appendFile(USAGE_LOG,JSON.stringify(event)+'\n');skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result='failed';log('SKILL-ERROR',id+' | '+error.message);}
+ }
+ // Code evolution review runs when the same public source file changes between indexed revisions.
+ const snapshots=await fs.readJson(SNAPSHOTS).catch(()=>({items:{}})),snapshotMap=snapshots.items||{};
+ for(const finding of findings){
+  const key=finding.repo+'/'+finding.file,previous=snapshotMap[key];
+  if(previous&&previous.hash!==finding.hash){
+   const id='research_code_evolution',skill=(registry.skills||[]).find(item=>item.id===id),modulePath=path.join(DATA,'generated_skills',id+'.js');
+   if(skill&&await fs.pathExists(modulePath)){
+    try{
+     delete require.cache[require.resolve(modulePath)];
+     const result=require(modulePath).run({before:previous.source||'',after:finding._source||''});
+     const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:id,success:!!result?.success,duration_ms:0,summary:result?.result?'syntax_valid='+result.result.candidateSyntaxValid+', added_lines='+result.result.estimatedAdded+', removed_lines='+result.result.estimatedRemoved:null,error:result?.error||null};
+     usage.push(event);await fs.appendFile(USAGE_LOG,JSON.stringify(event)+'\n');skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result=event.success?'success':'failed';log('SKILL-USE',finding.repo+'/'+finding.file+' -> '+id+' | '+(event.summary||event.error||'completed'));
+    }catch(error){log('SKILL-ERROR',finding.repo+'/'+finding.file+' -> '+id+' | '+error.message);}
+   }
+  }
+  snapshotMap[key]={hash:finding.hash,source:String(finding._source||'').slice(0,20000),updated_at:new Date().toISOString()};
+ }
+ const snapshotEntries=Object.entries(snapshotMap).slice(-100);snapshots.items=Object.fromEntries(snapshotEntries);snapshots.updated_at=new Date().toISOString();await fs.writeJson(SNAPSHOTS,snapshots,{spaces:2});
  const compact=new Map();for(const item of items)compact.set(item.source_hash+'|'+item.skill,item);
  patterns.items=[...compact.values()].slice(-3000);patterns.updated_at=new Date().toISOString();
  await fs.writeJson(PATTERNS,patterns,{spaces:2});
