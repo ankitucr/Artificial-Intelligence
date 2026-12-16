@@ -16,7 +16,7 @@ function synthLog(kind,message){
  const color=kind==='REJECTED'||kind==='ERROR'||kind==='FAILED'?TERM.RED:kind==='UPDATED'?TERM.CYAN:kind==='INVALID'?TERM.YELLOW:TERM.GREEN;
  const line='[PIKA LEARN][SKILL-SYNTH]['+kind+'] '+message;
  console.log(process.env.NO_COLOR!==undefined?line:color+line+TERM.RESET);
- fs.ensureDir(DATA).then(()=>fs.appendFile(path.join(DATA,'repo_learning.log'),line+'\\n')).catch(()=>{});
+ fs.ensureDir(DATA).then(()=>fs.appendFile(path.join(DATA,'repo_learning.log'),line+'\n')).catch(()=>{});
 }
 const RECIPES={
  research_python_api_surface:{
