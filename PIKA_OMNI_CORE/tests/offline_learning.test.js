@@ -129,7 +129,7 @@ test('public source adapters normalize GitHub GitLab Hugging Face and Codeberg r
   assert.ok(result.repos[0].full_name);
  }
  const hf=await publicSources.discoverPublicRepositories('huggingface','agent memory',{hf_type_cursor:1},async url=>{
-  assert.match(url,/api\\/spaces/);
+  assert.ok(url.includes('/api/spaces'));
   return[{id:'org/space',sha:'revision1'}];
  });
  assert.equal(hf.repoType,'spaces');
