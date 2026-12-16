@@ -3,7 +3,7 @@
 const PROVIDERS=['github','gitlab','huggingface','codeberg'];
 const HF_TYPES=['models','spaces','datasets'];
 const CODE_EXTENSIONS=/\.(?:js|cjs|mjs|py)$/i;
-const INTERESTING_PATH=/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory|plan|search|train|model|research|orchestrat|workflow|pipeline|engine|router)|(?:^|\\/)(?:app|main|index|server|core|worker|planner|trainer)\\.(?:js|cjs|mjs|py)$/i;
+const INTERESTING_PATH=/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory|plan|search|train|model|research|orchestrat|workflow|pipeline|engine|router)|(?:^|\/)(?:app|main|index|server|core|worker|planner|trainer)\.(?:js|cjs|mjs|py)$/i;
 const DENIED_PATH=/(?:^|\/)(?:\.git|node_modules|vendor|dist|build|coverage)(?:\/|$)|\.env|secret|token|credential|private|key\.pem|id_rsa/i;
 
 function parseList(value,fallback=PROVIDERS){
