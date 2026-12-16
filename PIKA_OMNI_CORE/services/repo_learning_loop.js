@@ -40,7 +40,8 @@ function formatLearningLog(level,message,withColor=true){
 }
 function log(level,message){
  const plain=formatLearningLog(level,message,false);
- console.log(formatLearningLog(level,message,true));
+ const colored=process.env.NO_COLOR!==undefined?plain:learningLogColor(level,message)+plain+LOG_COLORS.RESET;
+ console.log(colored);
  fs.ensureDir(DATA).then(()=>fs.appendFile(TEXT_LOG,plain+'\n')).catch(()=>{});
 }
 function setStatus(patch){runtimeStatus={...runtimeStatus,...patch,updated_at:new Date().toISOString()};}
