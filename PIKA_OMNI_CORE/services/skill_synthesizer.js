@@ -12,7 +12,7 @@ const RECIPES={
  research_python_api_surface:{
   name:'Python API Surface Mapper',
   capability:'Map Python public functions, classes and imported modules from studied source.',
-  matches:f=>/(test|spec)/i.test(f.file)&&/(assert|expect|describe|it\s*\(|test\s*\()/i.test(f._source||''),
+  matches:f=>/\.py$/i.test(f.file)&&((f.functions||[]).length+(f.classes||[]).length>=2),
   source:`'use strict';
 function run(input={}) {
  const source=String(input.source||'');
@@ -38,7 +38,8 @@ const acorn=require('acorn');
 function run(input={}) {
  const source=String(input.source||'');
  if(!source) return {success:false,error:'input.source is required'};
- let ast; try { ast=acorn.parse(source,{ecmaVersion:'latest',sourceType:'unambiguous',allowHashBang:true}); }
+ const sourceType=/\.mjs$/i.test(String(input.file||''))?'module':'unambiguous';
+ let ast; try { ast=acorn.parse(source,{ecmaVersion:'latest',sourceType,allowHashBang:true}); }
  catch(e) { return {success:false,error:e.message}; }
  const functions=[], awaits=[];
  function walk(n,parent=null) {
@@ -81,11 +82,11 @@ async function synthesizeSkills(findings,registry){
   if(known.has(id)) continue;
   const evidence=findings.filter(recipe.matches).slice(0,12);
   if(!evidence.length) continue;
-  const fixture=id==='research_python_api_surface'
-   ?'import os\\ndef load_data():\\n    return os.getcwd()\\nclass Worker:\\n    pass'
+  const fixtureInput=id==='research_python_api_surface'
+   ?{file:'fixture.py',source:'import os\\ndef load_data():\\n    return os.getcwd()\\nclass Worker:\\n    pass'}
    :id==='research_js_async_flow'
-    ?'async function load(){ await Promise.resolve(1); }'
-    :'const test = require("node:test"); test("works",()=>{ assert.ok(true); });';
+    ?{file:'fixture.mjs',source:'import { promisify } from "node:util";\\nawait Promise.resolve();\\nexport async function load(){ await Promise.resolve(1); }'}
+    :{file:'fixture.test.js',source:'const test = require("node:test"); test("works",()=>{ assert.ok(true); });'};
   const modulePath=path.join(GENERATED,id+'.js'),temp=modulePath+'.tmp';
   try{
    if(!safeId(id)) throw new Error('unsafe skill id');
@@ -93,7 +94,7 @@ async function synthesizeSkills(findings,registry){
    await fs.writeFile(tempPath,recipe.source,'utf8');
    delete require.cache[require.resolve(tempPath)];
    const candidate=require(tempPath);
-   const checked=candidate.run({source:fixture});
+   const checked=candidate.run(fixtureInput);
    await fs.remove(tempPath);
    if(!checked||checked.success!==true||!checked.result) throw new Error('candidate self-test failed');
    await fs.writeFile(temp,recipe.source,'utf8');
@@ -127,12 +128,18 @@ async function useSynthesizedSkills(findings,registry){
    try{
     const file=path.join(GENERATED,skill.id+'.js');
     delete require.cache[require.resolve(file)];
-    const result=require(file).run({source:finding._source||''});
-    const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,success:!!result?.success,duration_ms:0,summary:JSON.stringify(result?.result||{}).slice(0,500),error:result?.error||null,generated_skill:true};
+    const started=Date.now();
+    const result=require(file).run({source:finding._source||'',file:finding.file});
+    const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,success:!!result?.success,duration_ms:Date.now()-started,summary:JSON.stringify(result?.result||{}).slice(0,500),error:result?.error||(!result?.success?'Skill returned success=false':null),generated_skill:true};
     await fs.appendFile(USAGE,JSON.stringify(event)+'\\n');events.push(event);
     skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result=event.success?'success':'failed';
-    console.log('[PIKA LEARN][SKILL-USE] '+skill.id+' | '+(event.success?'SUCCESS':'FAILED')+' | '+finding.repo+'/'+finding.file);
-   }catch(error){events.push({skill:skill.id,success:false,error:error.message});}
+    console.log('[PIKA LEARN][SKILL-USE] '+skill.id+' | '+(event.success?'SUCCESS':'FAILED')+' | '+finding.repo+'/'+finding.file+(event.error?' | error='+event.error:''));
+   }catch(error){
+    const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,success:false,duration_ms:0,summary:null,error:error.message,generated_skill:true};
+    await fs.appendFile(USAGE,JSON.stringify(event)+'\\n');events.push(event);
+    skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result='failed';
+    console.log('[PIKA LEARN][SKILL-ERROR] '+skill.id+' | '+finding.repo+'/'+finding.file+' | '+error.message);
+   }
   }
  }
  return events;
