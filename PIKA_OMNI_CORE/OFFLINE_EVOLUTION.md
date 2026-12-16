@@ -1,0 +1,90 @@
+# PIKA Omni Core: Model-Free Evolution
+
+## Runtime contract
+- No cloud LLM, local LLM, Ollama, Groq, SambaNova, OpenAI SDK or Whisper model is used by the active Omni Core runtime.
+- Answers use deterministic intent parsing, local memory retrieval, generated deterministic skills and public factual search.
+- Public repositories are inspected as untrusted data. PIKA parses and indexes source structure; it never executes or blindly copies downloaded code.
+- A separate persistent work queue prevents repository candidates from disappearing when a cycle stops or the process is restarted.
+
+## Repository learning loop
+1. Search one public GitHub topic page per cycle and rotate across eight topics and up to five pages per topic.
+2. Keep discovered repositories in `data/repo_learning_queue.json`.
+3. Process a small batch (default two repositories) per cycle; checkpoint after every successful repository.
+4. Inspect a bounded number of source files (default six per repository) using Acorn for JavaScript and a non-executing indentation-aware structure scanner for Python. Python scanning reports functions, classes and imports; it does not claim full Python syntax validation.
+5. Save source references, hashes, tags and function metadata to `data/skills_registry.json`.
+6. If GitHub returns a rate-limit 403/429, stop API requests, save the queue and resume after the reset/backoff window. Search-endpoint throttling does not prevent processing already queued repositories.
+7. The server repeats the learning cycle every 15 minutes by default. Configure with `PIKA_LEARNING_INTERVAL_MINUTES`. This is continuous resumable work, not an unbounded tight loop.
+
+## Skill generation and execution
+- `services/skill_compiler.js` writes reviewed deterministic skill templates into `data/generated_skills/`.
+- Seven reviewed templates cover JavaScript AST analysis, syntax validation, code-evolution review, continual-learning analysis, repository research, static performance review and Python structural analysis.
+- The code in public repositories is never embedded into executable skill files.
+- Use code fences in PIKA chat with requests such as `analyze this code`, `validate this code`, `review performance`, or `analyze this Python code`; the router dispatches them to the compiled skill modules.
+- Use `run skill research_continual_learning` to analyse recent local learning records.
+- Generated modules stay in the device's data directory and are recreated from the reviewed compiler templates when needed.
+
+
+## Autonomous skill synthesis (new)
+- `services/skill_synthesizer.js` detects capability gaps from the current repository batch and proposes task-specific skills from a small reviewed recipe catalogue.
+- Each candidate is written to a temporary module, loaded and run against a fixed self-test fixture. A candidate that fails is rejected and is not registered.
+- Passing skills are registered with `created_by=pika-autonomous-skill-synthesizer`, source evidence (repository, file and hash), version and self-test status; PIKA then runs the new skill against the matching source in the same cycle.
+- Initial synthesis recipes: Python API surface mapping, JavaScript async-flow mapping and test-surface mapping. The catalogue can be extended with more reviewed primitives.
+- This is genuine autonomous candidate selection, module generation, self-testing, registration and immediate use, but it is not unrestricted invention of arbitrary algorithms. Repository code remains untrusted input and is never copied into or executed as a skill.
+- New terminal events: `[SKILL-SYNTH] CREATED/REJECTED`. Cycle reports include `skills_created`.
+
+## GitHub rate limits
+Anonymous public REST API access has a small per-IP request budget. PIKA therefore uses serial requests, one search page per cycle, a small repository batch, checkpointing and response-header-aware backoff. An optional personal token can be supplied locally as `GITHUB_TOKEN=...` in `.env`; it is never committed to GitHub. This token only authenticates public GitHub API requests and is not an LLM key.
+
+## Evolution safety
+- Learning, queue updates, skill compilation and skill execution require no owner approval.
+- Arbitrary downloaded code execution and automatic core source overwrites remain disabled.
+- Core changes must be validated, backed up and reversible. This stops a malformed or hostile public repository from corrupting the live Termux installation.
+
+## Termux
+
+On an older checkout with local edits, bootstrap the safe sync script without overwriting the existing working tree:
+
+```sh
+cd ~/Artificial-Intelligence/PIKA_OMNI_CORE
+curl -fsSL https://raw.githubusercontent.com/ankitucr/Artificial-Intelligence/pika-omni-offline-evolution/PIKA_OMNI_CORE/termux-safe-sync.sh -o "$TMPDIR/pika-safe-sync.sh"
+PIKA_CORE_DIR="$PWD" bash "$TMPDIR/pika-safe-sync.sh"
+npm start
+```
+
+The safe sync script backs up local modified/untracked files to a Git stash, fast-forwards the selected branch, restores the device-local `pika/data/learning_engine.json` state when present in that stash, and then runs the offline module and test checks. The previous `package-lock.json` edit remains in the stash; the branch's tested lockfile is used. Do not blindly run `git stash pop`.
+
+Check live learning state:
+```sh
+curl http://127.0.0.1:3000/api/learning-status
+tail -f data/repo_learning.log
+```
+
+Set a longer learning interval or batch sizes in `.env`, for example:
+```sh
+PIKA_LEARNING_INTERVAL_MINUTES=15
+PIKA_LEARNING_REPOS_PER_CYCLE=2
+PIKA_LEARNING_FILES_PER_REPO=6
+PIKA_LEARNING_VERBOSE=1
+```
+
+
+## Continuous Study → Skill → Use Loop
+
+The background scheduler runs a complete loop rather than only indexing repositories:
+1. Search public GitHub topics on a separate 15-minute discovery cadence.
+2. Process the persistent repository queue in small batches and inspect relevant JavaScript/Python source as data.
+3. Update skill examples and learned source-pattern records with repository, file, source hash and tags.
+4. Compile the reviewed local skill templates.
+5. Execute the matching local skill against the inspected source (JavaScript: AST, syntax validation and static performance; Python: function/class/import structure). Also run continual-learning concept extraction and repository-research against the growing local index for each studied batch. When a previously indexed source file changes, run code-evolution comparison against its bounded local snapshot.
+6. Append each execution result, duration, source repository and file to `data/skill_usage.jsonl`; append compact learned pattern records to `data/learned_patterns.json`; retain up to 100 bounded source snapshots in `data/source_snapshots.json` for revision comparisons.
+7. Continue processing pending queue work. With no GitHub token, the queue poll is deliberately slower (120 seconds) to respect unauthenticated API limits; with a token it polls every 10 seconds. When idle, it waits for the configured interval.
+
+### Observability endpoints
+- `GET /api/learning-dashboard`: one view of loop state, queue, skill counters, recent uses and learned patterns.
+- `GET /api/learning-logs?limit=60`: chronological console-style learning log lines, newest first.
+- `GET /api/skills`: each skill's capability, compiled state, learned examples and execution count.
+- `GET /api/skill-usage?limit=60`: per-run execution records and source references.
+
+Terminal logs include `[REPO]`, `[FILE]`, `[SKILL-USE]`, `[SKILL-ERROR]`, `[CHECKPOINT]` and `[LOOP-NEXT]` events.
+
+Safety boundary: source fetched from public repositories is never executed. It is parsed as data; only PIKA's reviewed local templates execute. The Python structural scanner is not a full Python parser or syntax validator. Skill runs are deterministic inspections, not proof that third-party code is correct or safe.

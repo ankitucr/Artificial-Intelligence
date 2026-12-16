@@ -147,6 +147,18 @@
         #chat-input { flex: 1; background: transparent; border: 1px solid var(--ai-color); color: var(--ai-color); padding: 10px 15px; border-radius: 4px; font-family: inherit; font-size: 14px; outline: none; }
         #send-btn { background: var(--user-color); border: none; border-radius: 4px; width: 40px; height: 40px; display: flex; justify-content: center; align-items: center; cursor: pointer; flex-shrink: 0; color: #000; }
         #send-btn svg { width: 18px; height: 18px; fill: currentColor; }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                scroll-behavior: auto !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
+        @media (max-width: 600px) {
+            #pka-orb-canvas { max-width: 100%; height: auto; }
+            .code-line { contain: content; }
+        }
     </style>
 </head>
 <body>
@@ -245,13 +257,17 @@
         const rightLines = setupCodeStream('code-right');
 
         function updateCodeStream(linesArray) {
-            if (isSleepingMode) return;
+            if (isSleepingMode || document.hidden) return;
             for(let i=0; i < linesArray.length - 1; i++) linesArray[i].innerText = linesArray[i+1].innerText;
             const hex = "0x" + Math.floor(Math.random()*16777215).toString(16).toUpperCase();
             linesArray[linesArray.length - 1].innerText = `${hex} > ${codeSnippets[Math.floor(Math.random()*codeSnippets.length)]}`;
         }
-        setInterval(() => updateCodeStream(leftLines), 500);
-        setInterval(() => updateCodeStream(rightLines), 700);
+        const codeStreamTimer = setInterval(() => {
+            if (!document.hidden && !isSleepingMode) {
+                updateCodeStream(leftLines);
+                updateCodeStream(rightLines);
+            }
+        }, 650);
 
         // ==========================================
         // 🔮 EARTH CORE ENCLOSURE + HELIX WAVE ENGINE
@@ -264,15 +280,24 @@
         let angleX = 0; let angleY = 0;
         let isSpeaking = false; let currentWaveAmplitude = 0;
 
-        for (let i = 0; i <= 35; i++) {
-            let lat = Math.PI * i / 35 - Math.PI / 2;
-            for (let j = 0; j < 35; j++) {
-                let lon = 2 * Math.PI * j / 35;
+        for (let i = 0; i <= 20; i++) {
+            let lat = Math.PI * i / 20 - Math.PI / 2;
+            for (let j = 0; j < 24; j++) {
+                let lon = 2 * Math.PI * j / 24;
                 shellParticles.push({ baseX: shellRadius * Math.cos(lat) * Math.cos(lon), baseY: shellRadius * Math.sin(lat), baseZ: shellRadius * Math.cos(lat) * Math.sin(lon), lat: lat, lon: lon });
             }
         }
 
-        function drawOrb() {
+        let orbFrameId = null;
+        let lastOrbFrameAt = 0;
+        const reduceOrbMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        function drawOrb(timestamp = performance.now()) {
+            if (document.hidden) { orbFrameId = null; return; }
+            if (!reduceOrbMotion && timestamp - lastOrbFrameAt < 33) {
+                orbFrameId = requestAnimationFrame(drawOrb);
+                return;
+            }
+            lastOrbFrameAt = timestamp;
             ctx.globalCompositeOperation = "source-over";
             ctx.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -341,9 +366,19 @@
                 ctx.beginPath(); ctx.arc(px_final, py_final, size, 0, Math.PI * 2);
                 ctx.fillStyle = `rgba(0, 255, 255, ${alpha})`; ctx.fill();
             }
-            requestAnimationFrame(drawOrb);
+            if (!reduceOrbMotion) orbFrameId = requestAnimationFrame(drawOrb);
         }
-        drawOrb();
+        if (reduceOrbMotion) drawOrb(performance.now());
+        else orbFrameId = requestAnimationFrame(drawOrb);
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                if (orbFrameId !== null) cancelAnimationFrame(orbFrameId);
+                orbFrameId = null;
+            } else if (!reduceOrbMotion && orbFrameId === null) {
+                lastOrbFrameAt = 0;
+                orbFrameId = requestAnimationFrame(drawOrb);
+            } else if (reduceOrbMotion) drawOrb(performance.now());
+        });
 
         // ==========================================
         // 🎙️ VOICE SYSTEM

@@ -10,13 +10,13 @@ const { v4: uuidv4 } = require('uuid');
 // ==========================================
 // 🧠 NEURAL CORE & SERVICES INTEGRATION
 // ==========================================
-const { processMessage, autonomousPulse, executeNeuralTask, startPikaAwakening } = require('./core/router.js');
+const { processMessage, autonomousPulse } = require('./core/router.js');
 const { trackAction }            = require('./services/tracker.js');
 // DISABLED (night_train removed): const { startNightTrain }        = require('./services/night_train.js');
-const { startFeeder }            = require('./services/feeder.js');
+// The former model-backed feeder pipeline is intentionally disabled.
 // DISABLED (auto_crawler removed): const { runInfiniteLoop }        = require('./services/auto_crawler.js');
-const { startAutoEvolutionLoop } = require('./services/autonomous_mutator.js');
-const { evolve }                 = require('./core/evolution_engine.js');
+const { startRepoLearningLoop, getLearningStatus } = require('./services/repo_learning_loop.js');
+const { evolve } = require('./core/evolution_engine.js');
 
 // ==========================================
 // 🎨 TERMINAL COLORS
@@ -421,12 +421,9 @@ function resetSleepTimer() {
             trackAction("SLEEP_MODE_ACTIVATED", "System", `Inactivity. Adaptive limit: ${adaptiveInactivityLimit/1000}s`);
             io.emit('pika_state', { sleeping: true, reason: 'inactivity' });
 
-            await Promise.allSettled([
-                safeRun('Feeder',     () => startFeeder()),
-// DISABLED (night_train removed):                 safeRun('NightTrain', () => typeof startNightTrain === 'function' ? startNightTrain() : null),
-                safeRun('Evolve',     () => evolve()),
-                safeRun('AutoPulse',  () => autonomousPulse()),
-            ]);
+            // One model-free evolution path: semantic learning + repository study.
+            // Avoid calling removed legacy feeders or running duplicate learning cycles.
+            await safeRun('OfflineEvolution', () => evolve());
         }
     }, adaptiveInactivityLimit);
 }
@@ -598,6 +595,87 @@ app.post('/api/chat', async (req, res) => {
         console.error(`${C.RED}[CHAT ERROR]${C.RESET} ${error.message}`);
         res.status(500).json({ reply: `Neural pathways disrupted: ${error.message}`, error: true });
     }
+});
+
+// ── OFFLINE LEARNING STATUS ──
+app.get('/api/learning-status', async (req, res) => {
+    try {
+        const state = await fs.readJson(path.join(DATA_DIR, 'repo_learning_state.json')).catch(() => ({ cycle: 0, seen: [] }));
+        const queue = await fs.readJson(path.join(DATA_DIR, 'repo_learning_queue.json')).catch(() => ({ pending: [] }));
+        const registry = await fs.readJson(path.join(DATA_DIR, 'skills_registry.json')).catch(() => ({ skills: [] }));
+        const manifest = await fs.readJson(path.join(DATA_DIR, 'generated_skills/manifest.json')).catch(() => ({ modules: [] }));
+        res.json({
+            mode: 'model-free',
+            live: getLearningStatus(),
+            cycle: state.cycle || 0,
+            repositoriesStudied: (state.seen || []).length,
+            skills: (registry.skills || []).length,
+            compiledSkills: (manifest.modules || []).length,
+            queuePending: (queue.pending || []).length,
+            pausedUntil: state.blocked_until ? new Date(Number(state.blocked_until)).toISOString() : null,
+            lastRun: state.last_run || null,
+            report: state.last_report || null
+        });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+// ── LEARNING OBSERVABILITY: repo study, skill creation and skill execution ──
+async function readJsonlTail(file, limit) {
+    const raw = await fs.readFile(file, 'utf8').catch(() => '');
+    return raw.split('\\n').filter(Boolean).slice(-limit).reverse().map(line => {
+        try { return JSON.parse(line); } catch (_) { return { raw: line }; }
+    });
+}
+app.get('/api/learning-logs', async (req, res) => {
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 60));
+    try {
+        const file = path.join(DATA_DIR, 'repo_learning.log');
+        const raw = await fs.readFile(file, 'utf8').catch(() => '');
+        res.json({ count: Math.min(limit, raw.split('\\n').filter(Boolean).length), logs: raw.split('\\n').filter(Boolean).slice(-limit).reverse() });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+app.get('/api/skills', async (req, res) => {
+    try {
+        const registry = await fs.readJson(path.join(DATA_DIR, 'skills_registry.json')).catch(() => ({ skills: [], sources: [] }));
+        const manifest = await fs.readJson(path.join(DATA_DIR, 'generated_skills/manifest.json')).catch(() => ({ modules: [] }));
+        const compiled = new Set((manifest.modules || []).map(item => item.id));
+        res.json({
+            total: (registry.skills || []).length,
+            compiled: compiled.size,
+            skills: (registry.skills || []).map(skill => ({
+                id: skill.id, name: skill.name, capability: skill.capability,
+                compiled: compiled.has(skill.id), learnedExamples: skill.learned_examples || 0,
+                executions: skill.uses || 0, lastUsedAt: skill.last_used_at || null,
+                lastResult: skill.last_result || null, examples: (skill.examples || []).slice(-5)
+            }))
+        });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+app.get('/api/skill-usage', async (req, res) => {
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 60));
+    try {
+        const [usage, patterns] = await Promise.all([
+            readJsonlTail(path.join(DATA_DIR, 'skill_usage.jsonl'), limit),
+            fs.readJson(path.join(DATA_DIR, 'learned_patterns.json')).catch(() => ({ items: [] }))
+        ]);
+        res.json({ totalEvents: usage.length, usage, learnedPatterns: (patterns.items || []).slice(-limit).reverse() });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+app.get('/api/learning-dashboard', async (req, res) => {
+    try {
+        const state = await fs.readJson(path.join(DATA_DIR, 'repo_learning_state.json')).catch(() => ({}));
+        const queue = await fs.readJson(path.join(DATA_DIR, 'repo_learning_queue.json')).catch(() => ({ pending: [] }));
+        const registry = await fs.readJson(path.join(DATA_DIR, 'skills_registry.json')).catch(() => ({ skills: [] }));
+        const usage = await readJsonlTail(path.join(DATA_DIR, 'skill_usage.jsonl'), 30);
+        const patterns = await fs.readJson(path.join(DATA_DIR, 'learned_patterns.json')).catch(() => ({ items: [] }));
+        res.json({
+            mode: 'model-free', loop: getLearningStatus(), cycle: state.cycle || 0,
+            queuePending: (queue.pending || []).length, repositoriesSeen: (state.seen || []).length,
+            lastReport: state.last_report || null,
+            skills: (registry.skills || []).map(skill => ({ id: skill.id, name: skill.name, learnedExamples: skill.learned_examples || 0, executions: skill.uses || 0, lastResult: skill.last_result || null })),
+            recentSkillUsage: usage, learnedPatterns: (patterns.items || []).slice(-30).reverse()
+        });
+    } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 // ── STATUS (Enhanced) ──
@@ -896,7 +974,7 @@ async function preFlightCheck() {
     console.log(` ░░        ▒ ░░ ░░ ░   ░   ▒     ░   ▒   ░ ░   ░  ▒ ░`);
     console.log(`           ░  ░  ░         ░  ░      ░  ░      ░  ░  `);
     console.log(`========================================================${C.RESET}`);
-    console.log(`${C.PURPLE}[SYSTEM BOOT]${C.RESET} Initializing Generative AI Neural Pathways...`);
+    console.log(`${C.PURPLE}[SYSTEM BOOT]${C.RESET} Initializing Offline Cognition & Learning Pathways...`);
 
     await fs.ensureDir(DATA_DIR);
     await fs.ensureDir(UTILS_DIR);
@@ -926,7 +1004,7 @@ async function preFlightCheck() {
         datasetSize = (stat.size / 1024).toFixed(2) + " KB";
     }
 
-    console.log(`${C.GREEN}[CORE READY]${C.RESET} Identity: Verified | Architect: ${C.YELLOW}Ankit${C.RESET} | Engine: ${C.BLUE}Sovereign AGI V13${C.RESET}`);
+    console.log(`${C.GREEN}[CORE READY]${C.RESET} Identity: Verified | Architect: ${C.YELLOW}Ankit${C.RESET} | Engine: ${C.BLUE}PIKA OMNI OFFLINE${C.RESET}`);
     console.log(`${C.CYAN}[ML MIND]${C.RESET} Weight: ${C.PURPLE}${cognitiveWeight} PBU${C.RESET} | Concepts: ${C.GREEN}${knownConcepts}${C.RESET}`);
     console.log(`${C.PURPLE}[DATA LAKE]${C.RESET} Dataset: ${C.YELLOW}${datasetSize}${C.RESET}`);
     console.log(`${C.GREEN}[SECURITY]${C.RESET} Rate Limiter: ${C.CYAN}ARMED${C.RESET} | Input Sanitizer: ${C.CYAN}ACTIVE${C.RESET}`);
@@ -944,25 +1022,26 @@ const PORT = process.env.PORT || 3000;
 
     server.listen(PORT, '0.0.0.0', async () => {
         console.log(`${C.WHITE}[UPLINK]${C.RESET} ${C.BLUE}http://0.0.0.0:${PORT}${C.RESET} — REST + Socket.IO ready`);
-        trackAction("SYSTEM_START", "server.js", "PIKA V13 Booted.");
+        trackAction("SYSTEM_START", "server.js", "PIKA Omni Offline Booted.");
         resetSleepTimer();
 
         console.log(`${C.YELLOW}[BOOT]${C.RESET} Igniting background services (isolated)...`);
-        safeRun('Feeder', () => startFeeder());
+        // No LLM-backed feeder is started in offline mode.
 
 // DISABLED (auto_crawler removed):         if (typeof runInfiniteLoop === 'function') {
 // DISABLED (auto_crawler removed):             safeRun('Crawler', () => runInfiniteLoop(2));
 // DISABLED (auto_crawler removed):             console.log(`${C.GREEN}[CRAWLER]${C.RESET} Curiosity Engine Online.`);
 // DISABLED (auto_crawler removed):         }
-        if (typeof startAutoEvolutionLoop === 'function') {
-            safeRun('AutoEvolution', () => startAutoEvolutionLoop());
-            console.log(`${C.GREEN}[MUTATOR]${C.RESET} Evolution Loop Online.`);
+        try {
+            startRepoLearningLoop({ intervalMinutes: Number(process.env.PIKA_LEARNING_INTERVAL_MINUTES || 15) });
+            console.log(`${C.GREEN}[BG OK]${C.RESET} RepoLearning scheduler registered. First progress logs will appear after the 3-second boot delay.`);
+        } catch (error) {
+            console.error(`${C.RED}[BG FAIL]${C.RESET} RepoLearning scheduler: ${error.message}`);
+            trackAction("BACKGROUND_FAIL", "RepoLearning", error.message);
         }
-        if (typeof startPikaAwakening === 'function') {
-            safeRun('Awakening', () => startPikaAwakening());
-        }
+        // Ambient cloud transcription is disabled; voice input must be explicit and local.
 
-        console.log(`\n${C.GREEN}${C.BOLD}══ PIKA AGI V13 FULLY OPERATIONAL ══${C.RESET}\n`);
+        console.log(`\n${C.GREEN}${C.BOLD}══ PIKA OMNI OFFLINE FULLY OPERATIONAL ══${C.RESET}\n`);
     });
 
     process.on('SIGINT', async () => {

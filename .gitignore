@@ -34,3 +34,11 @@ node_modules/
 tmp/
 temp/
 .DS_Store
+
+# PIKA Omni Core runtime learning state (device-local)
+PIKA_OMNI_CORE/data/generated_skills/
+PIKA_OMNI_CORE/data/repo_learning_queue.json
+PIKA_OMNI_CORE/data/repo_learning_state.json
+PIKA_OMNI_CORE/data/repo_learning.jsonl
+PIKA_OMNI_CORE/data/repo_learning.log
+PIKA_OMNI_CORE/data/skills_registry.json
