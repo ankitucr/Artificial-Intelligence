@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('fs-extra');
 const path=require('path');
 const {tokens,similarity}=require('../core/offline_cognition');
-const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf,useLearnedSkills,recordSkillOutcomes,summarizeSkillMetrics,formatLearningLog,learningLogColor}=require('../services/repo_learning_loop');
+const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf,useLearnedSkills,recordSkillOutcomes,summarizeSkillMetrics,formatLearningLog,learningLogColor,applyProviderCooldown,clearProviderCooldown}=require('../services/repo_learning_loop');
 const {compileSkillModules}=require('../services/skill_compiler');
 const publicSources=require('../services/public_code_sources');
 const {synthesizeSkills,useSynthesizedSkills,RECIPES}=require('../services/skill_synthesizer');
@@ -97,6 +97,21 @@ test('skill failures are visible in cycle-level reporting',()=>{
  assert.equal(report.validation_issues.length,1);
  assert.equal(report.validation_issues[0].file,'src/broken.mjs');
 });
+test('provider rate limits back off independently and can recover',()=>{
+ const state={provider_cooldowns:{},provider_backoff_attempts:{}};
+ const gh1=applyProviderCooldown(state,'github',0);
+ const gh2=applyProviderCooldown(state,'github',0);
+ const hf1=applyProviderCooldown(state,'huggingface',0);
+ assert.equal(gh1.attempt,1);assert.equal(gh2.attempt,2);
+ assert.ok(gh2.backoffMs>gh1.backoffMs);
+ assert.equal(hf1.attempt,1);
+ assert.ok(state.provider_cooldowns.github>0&&state.provider_cooldowns.huggingface>0);
+ clearProviderCooldown(state,'github');
+ assert.equal(state.provider_cooldowns.github,0);
+ assert.equal(state.provider_backoff_attempts.github,0);
+ assert.ok(state.provider_cooldowns.huggingface>0);
+});
+
 test('public source adapters normalize GitHub GitLab Hugging Face and Codeberg repos',async()=>{
  const fixtures={
   github:{items:[{id:1,full_name:'gh/team',default_branch:'main',pushed_at:'2026-12-01T00:00:00Z',html_url:'https://github.com/gh/team'}]},
