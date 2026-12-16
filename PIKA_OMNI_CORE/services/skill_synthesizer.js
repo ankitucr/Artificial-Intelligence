@@ -8,7 +8,15 @@ const DATA=path.join(__dirname,'../data');
 const GENERATED=path.join(DATA,'generated_skills');
 const USAGE=path.join(DATA,'skill_usage.jsonl');
 const RECIPE_VERSION=2;
-
+const TERM={
+ RESET:'\x1b[0m',GREEN:'\x1b[38;5;82m',CYAN:'\x1b[38;5;51m',
+ RED:'\x1b[38;5;196m',YELLOW:'\x1b[38;5;226m'
+};
+function synthLog(kind,message){
+ const color=kind==='REJECTED'||kind==='ERROR'||kind==='FAILED'?TERM.RED:kind==='UPDATED'?TERM.CYAN:kind==='INVALID'?TERM.YELLOW:TERM.GREEN;
+ const line='[PIKA LEARN]['+kind+'] '+message;
+ console.log(process.env.NO_COLOR!==undefined?line:color+line+TERM.RESET);
+}
 const RECIPES={
  research_python_api_surface:{
   name:'Python API Surface Mapper',
@@ -119,7 +127,7 @@ async function synthesizeSkills(findings,registry){
    if(!current){
     const entry={id,name:recipe.name,capability:recipe.capability,uses:0,examples:evidence.map(item=>({repo:item.repo,file:item.file,url:item.url,hash:item.hash})),created_by:'pika-autonomous-skill-synthesizer',created_at:new Date().toISOString(),updated_at:new Date().toISOString(),version:1,recipe_version:RECIPE_VERSION,self_test:'passed',last_self_test_at:new Date().toISOString(),recipe_id:id};
     registry.skills.push(entry);known.set(id,entry);created.push(entry);
-    console.log('[PIKA LEARN][SKILL-SYNTH] CREATED '+id+' | evidence='+evidence.length+' | self_test=PASS | recipe_version='+RECIPE_VERSION);
+    synthLog('CREATED',id+' | evidence='+evidence.length+' | self_test=PASS | recipe_version='+RECIPE_VERSION);
    }else{
     current.name=recipe.name;current.capability=recipe.capability;
     current.version=(Number(current.version)||1)+1;current.recipe_version=RECIPE_VERSION;
@@ -129,12 +137,12 @@ async function synthesizeSkills(findings,registry){
     for(const item of evidence)byHash.set(item.hash,{repo:item.repo,file:item.file,url:item.url,hash:item.hash});
     current.examples=[...byHash.values()].slice(-30);
     updated.push(current);
-    console.log('[PIKA LEARN][SKILL-SYNTH] UPDATED '+id+' | version='+current.version+' | recipe_version='+RECIPE_VERSION+' | evidence_added='+evidence.length+' | self_test=PASS');
+    synthLog('UPDATED',id+' | version='+current.version+' | recipe_version='+RECIPE_VERSION+' | evidence_added='+evidence.length+' | self_test=PASS');
    }
   }catch(error){
    await fs.remove(tempPathSafe(GENERATED,id));
    await fs.remove(temp).catch(()=>{});
-   console.log('[PIKA LEARN][SKILL-SYNTH] REJECTED '+id+' | '+error.message);
+   synthLog('REJECTED',id+' | '+error.message);
   }
  }
  if(created.length||updated.length){
@@ -162,12 +170,12 @@ async function useSynthesizedSkills(findings,registry){
     const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,success:!!result?.success,duration_ms:Date.now()-started,summary:JSON.stringify(result?.result||{}).slice(0,500),error:result?.error||(!result?.success?'Skill returned success=false':null),generated_skill:true};
     await fs.appendFile(USAGE,JSON.stringify(event)+'\n');events.push(event);
     skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result=event.success?'success':'failed';
-    console.log('[PIKA LEARN][SKILL-USE] '+skill.id+' | '+(event.success?'SUCCESS':'FAILED')+' | '+finding.repo+'/'+finding.file+(event.error?' | error='+event.error:''));
+    synthLog(event.success?'USE-SUCCESS':'FAILED',skill.id+' | '+finding.repo+'/'+finding.file+(event.error?' | error='+event.error:''));
    }catch(error){
     const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,success:false,duration_ms:0,summary:null,error:error.message,generated_skill:true};
     await fs.appendFile(USAGE,JSON.stringify(event)+'\n');events.push(event);
     skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result='failed';
-    console.log('[PIKA LEARN][SKILL-ERROR] '+skill.id+' | '+finding.repo+'/'+finding.file+' | '+error.message);
+    synthLog('ERROR',skill.id+' | '+finding.repo+'/'+finding.file+' | '+error.message);
    }
   }
  }
