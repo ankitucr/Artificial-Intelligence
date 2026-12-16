@@ -1,0 +1,140 @@
+'use strict';
+// Model-free skill synthesis. Repository source is evidence only; executable code comes
+// exclusively from the reviewed recipe catalogue below and is tested before registration.
+const fs=require('fs-extra');
+const path=require('path');
+const crypto=require('crypto');
+const DATA=path.join(__dirname,'../data');
+const GENERATED=path.join(DATA,'generated_skills');
+const USAGE=path.join(DATA,'skill_usage.jsonl');
+
+const RECIPES={
+ research_python_api_surface:{
+  name:'Python API Surface Mapper',
+  capability:'Map Python public functions, classes and imported modules from studied source.',
+  matches:f=>/\.py$/i.test(f.file)&&((f.functions||[]).length+(f.classes||[]).length>=2),
+  source:`'use strict';
+function run(input={}) {
+ const source=String(input.source||'');
+ if(!source) return {success:false,error:'input.source is required'};
+ const lines=source.split(/\\r?\\n/), symbols=[], imports=[];
+ for(let i=0;i<lines.length;i++){
+  const line=lines[i], t=line.trim();
+  const im=t.match(/^(?:from\\s+([.\\w]+)\\s+import|import\\s+([.\\w]+))/);
+  if(im) imports.push({module:im[1]||im[2],line:i+1});
+  const m=line.match(/^\\s*(?:async\\s+)?def\\s+([A-Za-z_]\\w*)|^\\s*class\\s+([A-Za-z_]\\w*)/);
+  if(m) symbols.push({name:m[1]||m[2],kind:m[2]?'class':'function',line:i+1,public:!String(m[1]||m[2]).startsWith('_')});
+ }
+ return {success:true,result:{language:'python',symbolCount:symbols.length,publicSymbols:symbols.filter(x=>x.public).length,importCount:imports.length,symbols,imports}};
+}
+module.exports={run};`
+ },
+ research_js_async_flow:{
+  name:'JavaScript Async Flow Mapper',
+  capability:'Map async functions, await sites and promise-related control flow.',
+  matches:f=>/\.(js|cjs|mjs)$/i.test(f.file)&&((f._source||'').includes('async')||String(f._source||'').includes('await')),
+  source:`'use strict';
+const acorn=require('acorn');
+function run(input={}) {
+ const source=String(input.source||'');
+ if(!source) return {success:false,error:'input.source is required'};
+ let ast; try { ast=acorn.parse(source,{ecmaVersion:'latest',sourceType:'unambiguous',allowHashBang:true}); }
+ catch(e) { return {success:false,error:e.message}; }
+ const functions=[], awaits=[];
+ function walk(n,parent=null) {
+  if(!n||typeof n!=='object') return;
+  if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(n.type) && n.async)
+   functions.push({name:n.id?.name||'anonymous',start:n.start,end:n.end});
+  if(n.type==='AwaitExpression') awaits.push({start:n.start,end:n.end});
+  for(const [k,v] of Object.entries(n)){ if(['start','end','loc'].includes(k)) continue; if(Array.isArray(v)) v.forEach(x=>walk(x,n)); else if(v&&typeof v==='object') walk(v,n); }
+ }
+ walk(ast);
+ return {success:true,result:{asyncFunctionCount:functions.length,awaitCount:awaits.length,asyncFunctions:functions,awaitSites:awaits}};
+}
+module.exports={run};`
+ },
+ research_test_surface:{
+  name:'Test Surface Mapper',
+  capability:'Identify test cases, assertions and test-framework signals without running repository tests.',
+  matches:f=>/(^|\\/)(test|tests|spec|specs)(\\/|\\.)|test|spec/i.test(f.file)&&/(assert|expect|describe|it\\s*\\(|test\\s*\\()/i.test(f._source||''),
+  source:`'use strict';
+function run(input={}) {
+ const source=String(input.source||'');
+ if(!source) return {success:false,error:'input.source is required'};
+ const lines=source.split(/\\r?\\n/), count=(re)=>[...source.matchAll(re)].length;
+ const tests=count(/\\b(?:test|it)\\s*\\(/g)+count(/\\bdef\\s+test_[A-Za-z0-9_]+/g);
+ const suites=count(/\\bdescribe\\s*\\(/g)+count(/\\bclass\\s+Test[A-Za-z0-9_]*/g);
+ const assertions=count(/\\b(?:assert[A-Za-z_]*|expect)\\s*\\(/g);
+ return {success:true,result:{lineCount:lines.length,testCaseSignals:tests,suiteSignals:suites,assertionSignals:assertions,frameworks:[...( /\\bpytest\\b|\\bdef\\s+test_/.test(source)?['pytest']:[]),...(/\\bdescribe\\s*\\(|\\bit\\s*\\(/.test(source)?['jest-or-mocha']:[]),...(/\\bnode:test\\b/.test(source)?['node:test']:[])]}};
+}
+module.exports={run};`
+ }
+};
+
+function safeId(id){return /^[a-z0-9_]{3,80}$/.test(id);}
+async function synthesizeSkills(findings,registry){
+ await fs.ensureDir(GENERATED);
+ registry.skills=Array.isArray(registry.skills)?registry.skills:[];
+ const known=new Map(registry.skills.map(s=>[s.id,s]));
+ const created=[];
+ for(const [id,recipe] of Object.entries(RECIPES)){
+  if(known.has(id)) continue;
+  const evidence=findings.filter(recipe.matches).slice(0,12);
+  if(!evidence.length) continue;
+  const fixture=id==='research_python_api_surface'
+   ?'import os\\ndef load_data():\\n    return os.getcwd()\\nclass Worker:\\n    pass'
+   :id==='research_js_async_flow'
+    ?'async function load(){ await Promise.resolve(1); }'
+    :'const test = require("node:test"); test("works",()=>{ assert.ok(true); });';
+  const modulePath=path.join(GENERATED,id+'.js'),temp=modulePath+'.tmp';
+  try{
+   if(!safeId(id)) throw new Error('unsafe skill id');
+   const tempPath=path.join(GENERATED,'.'+id+'.selftest.js');
+   await fs.writeFile(tempPath,recipe.source,'utf8');
+   delete require.cache[require.resolve(tempPath)];
+   const candidate=require(tempPath);
+   const checked=candidate.run({source:fixture});
+   await fs.remove(tempPath);
+   if(!checked||checked.success!==true||!checked.result) throw new Error('candidate self-test failed');
+   await fs.writeFile(temp,recipe.source,'utf8');
+   delete require.cache[require.resolve(modulePath)];
+   await fs.rename(temp,modulePath);
+   const entry={id,name:recipe.name,capability:recipe.capability,uses:0,examples:evidence.map(f=>({repo:f.repo,file:f.file,url:f.url,hash:f.hash})),created_by:'pika-autonomous-skill-synthesizer',created_at:new Date().toISOString(),version:1,self_test:'passed',recipe_id:id};
+   registry.skills.push(entry);known.set(id,entry);created.push(entry);
+   console.log('[PIKA LEARN][SKILL-SYNTH] CREATED '+id+' | evidence='+evidence.length+' | self_test=PASS | recipe='+id);
+  }catch(error){
+   await fs.remove(tempPathSafe(GENERATED,id));
+   await fs.remove(temp).catch(()=>{});
+   console.log('[PIKA LEARN][SKILL-SYNTH] REJECTED '+id+' | '+error.message);
+  }
+ }
+ if(created.length){
+  const manifestPath=path.join(GENERATED,'manifest.json');
+  const manifest=await fs.readJson(manifestPath).catch(()=>({version:1,modules:[]}));
+  for(const skill of created) manifest.modules.push({id:skill.id,file:path.join(GENERATED,skill.id+'.js'),template_version:1,created_by:'pika-autonomous-skill-synthesizer'});
+  manifest.updated_at=new Date().toISOString();
+  await fs.writeJson(manifestPath,manifest,{spaces:2});
+ }
+ return created;
+}
+function tempPathSafe(dir,id){return path.join(dir,'.'+id+'.selftest.js');}
+async function useSynthesizedSkills(findings,registry){
+ const events=[];
+ for(const skill of (registry.skills||[]).filter(s=>s.created_by==='pika-autonomous-skill-synthesizer')){
+  const recipe=RECIPES[skill.id]; if(!recipe) continue;
+  const matches=findings.filter(recipe.matches);
+  for(const finding of matches){
+   try{
+    const file=path.join(GENERATED,skill.id+'.js');
+    delete require.cache[require.resolve(file)];
+    const result=require(file).run({source:finding._source||''});
+    const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,success:!!result?.success,duration_ms:0,summary:JSON.stringify(result?.result||{}).slice(0,500),error:result?.error||null,generated_skill:true};
+    await fs.appendFile(USAGE,JSON.stringify(event)+'\\n');events.push(event);
+    skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result=event.success?'success':'failed';
+    console.log('[PIKA LEARN][SKILL-USE] '+skill.id+' | '+(event.success?'SUCCESS':'FAILED')+' | '+finding.repo+'/'+finding.file);
+   }catch(error){events.push({skill:skill.id,success:false,error:error.message});}
+  }
+ }
+ return events;
+}
+module.exports={synthesizeSkills,useSynthesizedSkills,RECIPES};
