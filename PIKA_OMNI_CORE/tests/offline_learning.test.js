@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('fs-extra');
 const path=require('path');
 const {tokens,similarity}=require('../core/offline_cognition');
-const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf,useLearnedSkills,recordSkillOutcomes}=require('../services/repo_learning_loop');
+const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf,useLearnedSkills,recordSkillOutcomes,summarizeSkillMetrics,formatLearningLog,learningLogColor}=require('../services/repo_learning_loop');
 const {compileSkillModules}=require('../services/skill_compiler');
 const {synthesizeSkills,useSynthesizedSkills,RECIPES}=require('../services/skill_synthesizer');
 test('tokenizer normalizes Hinglish and code tokens',()=>{
@@ -61,6 +61,28 @@ test('synthesized skill matching never dispatches Python skills to JavaScript fi
  const realAsync={file:'src/async.mjs',_source:'import {x} from "x"; await Promise.resolve(x);'};
  assert.equal(RECIPES.research_js_async_flow.matches(commented),false);
  assert.equal(RECIPES.research_js_async_flow.matches(realAsync),true);
+});
+
+test('per-skill metrics report pass, failure, invalid-source and average duration',()=>{
+ const metrics=summarizeSkillMetrics([
+  {skill:'research_ast_analysis',success:true,duration_ms:12},
+  {skill:'research_ast_analysis',success:false,duration_ms:3,error:'parse failed'},
+  {skill:'research_validation',success:true,validation_valid:false,duration_ms:7}
+ ]);
+ const ast=metrics.find(item=>item.skill==='research_ast_analysis');
+ const validation=metrics.find(item=>item.skill==='research_validation');
+ assert.equal(ast.runs,2);assert.equal(ast.succeeded,1);assert.equal(ast.failed,1);
+ assert.equal(ast.avg_ms,7.5);assert.equal(ast.success_rate,50);
+ assert.equal(validation.invalid_sources,1);assert.equal(validation.failed,0);
+ assert.equal(validation.success_rate,100);
+});
+
+test('learning log categories use distinct terminal colours while plain logs stay clean',()=>{
+ assert.notEqual(learningLogColor('SKILL-USE','SUCCESS'),learningLogColor('SKILL-USE','FAILED'));
+ assert.notEqual(learningLogColor('REPO','repo opened'),learningLogColor('FILE','file scanned'));
+ const plain=formatLearningLog('FILE','sample.py scanned',false);
+ assert.equal(plain.includes('\x1b['),false);
+ assert.match(plain,/\[FILE\] sample\.py scanned/);
 });
 
 test('skill failures are visible in cycle-level reporting',()=>{
