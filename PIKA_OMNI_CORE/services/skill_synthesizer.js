@@ -7,6 +7,7 @@ const crypto=require('crypto');
 const DATA=path.join(__dirname,'../data');
 const GENERATED=path.join(DATA,'generated_skills');
 const USAGE=path.join(DATA,'skill_usage.jsonl');
+const RECIPE_VERSION=2;
 
 const RECIPES={
  research_python_api_surface:{
@@ -76,50 +77,66 @@ function safeId(id){return /^[a-z0-9_]{3,80}$/.test(id);}
 async function synthesizeSkills(findings,registry){
  await fs.ensureDir(GENERATED);
  registry.skills=Array.isArray(registry.skills)?registry.skills:[];
- const known=new Map(registry.skills.map(s=>[s.id,s]));
- const created=[];
+ const known=new Map(registry.skills.map(skill=>[skill.id,skill]));
+ const created=[],updated=[];
  for(const [id,recipe] of Object.entries(RECIPES)){
-  if(known.has(id)) continue;
-  const evidence=findings.filter(recipe.matches).slice(0,12);
-  if(!evidence.length) continue;
+  const current=known.get(id);
+  const modulePath=path.join(GENERATED,id+'.js');
+  const moduleExists=await fs.pathExists(modulePath);
+  const needsRefresh=!current||Number(current.recipe_version||0)<RECIPE_VERSION||!moduleExists;
+  if(!needsRefresh)continue;
+  const evidence=(findings||[]).filter(recipe.matches).slice(0,12);
+  if(!current&&!evidence.length)continue;
   const fixtureInput=id==='research_python_api_surface'
-   ?{file:'fixture.py',source:'import os\ndef load_data():\n    return os.getcwd()\nclass Worker:\n    pass'}
+   ?{file:'fixture.py',source:'import os\\ndef load_data():\\n    return os.getcwd()\\nclass Worker:\\n    pass'}
    :id==='research_js_async_flow'
-    ?{file:'fixture.mjs',source:'import { promisify } from "node:util";\nawait Promise.resolve();\nexport async function load(){ await Promise.resolve(1); }'}
+    ?{file:'fixture.mjs',source:'import { promisify } from "node:util";\\nawait Promise.resolve();\\nexport async function load(){ await Promise.resolve(1); }'}
     :{file:'fixture.test.js',source:'const test = require("node:test"); test("works",()=>{ assert(true); });'};
-  const modulePath=path.join(GENERATED,id+'.js'),temp=modulePath+'.tmp';
+  const tempPath=path.join(GENERATED,'.'+id+'.selftest.js'),temp=modulePath+'.tmp';
   try{
-   if(!safeId(id)) throw new Error('unsafe skill id');
-   const tempPath=path.join(GENERATED,'.'+id+'.selftest.js');
+   if(!safeId(id))throw new Error('unsafe skill id');
    await fs.writeFile(tempPath,recipe.source,'utf8');
    delete require.cache[require.resolve(tempPath)];
    const candidate=require(tempPath);
    const checked=candidate.run(fixtureInput);
    await fs.remove(tempPath);
-   if(!checked||checked.success!==true||!checked.result) throw new Error('candidate self-test failed');
+   if(!checked||checked.success!==true||!checked.result)throw new Error('candidate self-test failed');
    if(id==='research_python_api_surface'&&Number(checked.result.symbolCount)<2)throw new Error('Python API self-test did not discover functions/classes');
    if(id==='research_js_async_flow'&&(Number(checked.result.asyncFunctionCount)<1||Number(checked.result.awaitCount)<2))throw new Error('JavaScript async self-test did not discover module and function awaits');
    if(id==='research_test_surface'&&(Number(checked.result.testCaseSignals)<1||Number(checked.result.assertionSignals)<1))throw new Error('Test surface self-test did not discover tests and assertions');
    await fs.writeFile(temp,recipe.source,'utf8');
-   if(await fs.pathExists(modulePath)) delete require.cache[require.resolve(modulePath)];
+   if(moduleExists)delete require.cache[require.resolve(modulePath)];
    await fs.rename(temp,modulePath);
-   const entry={id,name:recipe.name,capability:recipe.capability,uses:0,examples:evidence.map(f=>({repo:f.repo,file:f.file,url:f.url,hash:f.hash})),created_by:'pika-autonomous-skill-synthesizer',created_at:new Date().toISOString(),version:1,self_test:'passed',recipe_id:id};
-   registry.skills.push(entry);known.set(id,entry);created.push(entry);
-   console.log('[PIKA LEARN][SKILL-SYNTH] CREATED '+id+' | evidence='+evidence.length+' | self_test=PASS | recipe='+id);
+   if(!current){
+    const entry={id,name:recipe.name,capability:recipe.capability,uses:0,examples:evidence.map(item=>({repo:item.repo,file:item.file,url:item.url,hash:item.hash})),created_by:'pika-autonomous-skill-synthesizer',created_at:new Date().toISOString(),updated_at:new Date().toISOString(),version:1,recipe_version:RECIPE_VERSION,self_test:'passed',last_self_test_at:new Date().toISOString(),recipe_id:id};
+    registry.skills.push(entry);known.set(id,entry);created.push(entry);
+    console.log('[PIKA LEARN][SKILL-SYNTH] CREATED '+id+' | evidence='+evidence.length+' | self_test=PASS | recipe_version='+RECIPE_VERSION);
+   }else{
+    current.name=recipe.name;current.capability=recipe.capability;
+    current.version=(Number(current.version)||1)+1;current.recipe_version=RECIPE_VERSION;
+    current.updated_at=new Date().toISOString();current.self_test='passed';current.last_self_test_at=current.updated_at;
+    const examples=Array.isArray(current.examples)?current.examples:[];
+    const byHash=new Map(examples.map(item=>[item.hash,item]));
+    for(const item of evidence)byHash.set(item.hash,{repo:item.repo,file:item.file,url:item.url,hash:item.hash});
+    current.examples=[...byHash.values()].slice(-30);
+    updated.push(current);
+    console.log('[PIKA LEARN][SKILL-SYNTH] UPDATED '+id+' | version='+current.version+' | recipe_version='+RECIPE_VERSION+' | evidence_added='+evidence.length+' | self_test=PASS');
+   }
   }catch(error){
    await fs.remove(tempPathSafe(GENERATED,id));
    await fs.remove(temp).catch(()=>{});
    console.log('[PIKA LEARN][SKILL-SYNTH] REJECTED '+id+' | '+error.message);
   }
  }
- if(created.length){
+ if(created.length||updated.length){
   const manifestPath=path.join(GENERATED,'manifest.json');
   const manifest=await fs.readJson(manifestPath).catch(()=>({version:1,modules:[]}));
-  for(const skill of created) manifest.modules.push({id:skill.id,file:path.join(GENERATED,skill.id+'.js'),template_version:1,created_by:'pika-autonomous-skill-synthesizer'});
-  manifest.updated_at=new Date().toISOString();
+  const modules=new Map((manifest.modules||[]).map(item=>[item.id,item]));
+  for(const skill of [...created,...updated])modules.set(skill.id,{id:skill.id,file:path.join(GENERATED,skill.id+'.js'),template_version:skill.version||1,recipe_version:RECIPE_VERSION,created_by:skill.created_by});
+  manifest.modules=[...modules.values()];manifest.updated_at=new Date().toISOString();
   await fs.writeJson(manifestPath,manifest,{spaces:2});
  }
- return created;
+ return{created,updated};
 }
 function tempPathSafe(dir,id){return path.join(dir,'.'+id+'.selftest.js');}
 async function useSynthesizedSkills(findings,registry){
