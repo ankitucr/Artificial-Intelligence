@@ -56,7 +56,7 @@ module.exports={run};`
  research_test_surface:{
   name:'Test Surface Mapper',
   capability:'Identify test cases, assertions and test-framework signals without running repository tests.',
-  matches:f=>/(^|\\/)(test|tests|spec|specs)(\\/|\\.)|test|spec/i.test(f.file)&&/(assert|expect|describe|it\\s*\\(|test\\s*\\()/i.test(f._source||''),
+   matches:f=>/(test|spec)/i.test(f.file)&&/(assert|expect|describe|\bit\s*\(|\btest\s*\()/i.test(f._source||''),
   source:`'use strict';
 function run(input={}) {
  const source=String(input.source||'');
