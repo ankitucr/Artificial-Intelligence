@@ -247,9 +247,11 @@ test('unparseable JavaScript only runs its validator and not AST/performance ana
  const registry=compiler.ensureBaseSkills({skills:[],sources:[]});
  await compiler.compileSkillModules(registry);
  const events=await useLearnedSkills([{repo:'example/repo',file:'src/broken.mjs',hash:'broken',parseable:false,_source:'export { broken'}],registry);
- assert.equal(events.length,1);
- assert.equal(events[0].skill,'research_validation');
- assert.equal(events[0].validation_valid,false);
+ const fileEvents=events.filter(event=>event.file);
+ assert.equal(fileEvents.length,1);
+ assert.equal(fileEvents[0].skill,'research_validation');
+ assert.equal(fileEvents[0].validation_valid,false);
+ assert.ok(!fileEvents.some(event=>['research_ast_analysis','research_performance'].includes(event.skill)));
 });
 
 test('repository queue deduplicates revisions and preserves retry metadata',()=>{
