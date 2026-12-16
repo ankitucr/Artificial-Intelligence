@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('fs-extra');
 const path=require('path');
 const {tokens,similarity}=require('../core/offline_cognition');
-const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf}=require('../services/repo_learning_loop');
+const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf,useLearnedSkills}=require('../services/repo_learning_loop');
 const {compileSkillModules}=require('../services/skill_compiler');
 test('tokenizer normalizes Hinglish and code tokens',()=>{
  const got=tokens('PIKA code सीखो with Termux');
@@ -49,6 +49,22 @@ test('repository queue deduplicates revisions and preserves retry metadata',()=>
  assert.equal(queue[0].revision,revision);
  assert.equal(mergeCandidates(queue,[first],new Set()).length,1);
  assert.equal(mergeCandidates(queue,[first],new Set([revision])).length,0);
+});
+test('learning cycle runs local skills against studied JS and Python source',async()=>{
+ const compiler=require('../services/skill_compiler');
+ const skills=compiler.ensureBaseSkills({skills:[],sources:[]});
+ await compiler.compileSkillModules(skills);
+ const findings=[
+  {repo:'example/js',file:'src/agent.js',url:'https://github.com/example/js/blob/main/src/agent.js',hash:'js-hash',tags:['ast-analysis','validation','performance'],_source:'function run(){ return 1; }'},
+  {repo:'example/py',file:'src/agent.py',url:'https://github.com/example/py/blob/main/src/agent.py',hash:'py-hash',tags:['continual-learning'],_source:['async def run():','    return 1','class Agent:','    pass'].join('\\n')}
+ ];
+ const events=await useLearnedSkills(findings,skills);
+ assert.equal(events.length,4);
+ assert.ok(events.every(event=>event.success));
+ assert.ok(events.some(event=>event.skill==='research_python_structure'));
+ assert.ok(events.some(event=>event.skill==='research_ast_analysis'));
+ const registry=await fs.readJson(path.join(__dirname,'../data/skills_registry.json'));
+ assert.ok(registry.skills.find(skill=>skill.id==='research_ast_analysis').uses>=1);
 });
 test('compiler generates runnable deterministic local skill modules',async()=>{
  const skills=['research_ast_analysis','research_validation','research_code_evolution','research_continual_learning','research_repository_research','research_performance','research_python_structure'].map(id=>({id,name:id,examples:[]}));
