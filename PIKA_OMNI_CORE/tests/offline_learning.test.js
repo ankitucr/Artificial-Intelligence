@@ -58,7 +58,7 @@ test('synthesized skill matching never dispatches Python skills to JavaScript fi
  assert.equal(RECIPES.research_python_api_surface.matches(javascript),false);
  assert.equal(RECIPES.research_js_async_flow.matches(javascript),false);
  assert.equal(RECIPES.research_test_surface.matches(javascript),true);
- const commented={file:'src/no-async.mjs',_source:'// async await are only comments\\nexport function plain(){ return 1; }'};
+ const commented={file:'src/no-async.mjs',_source:'// async await are only comments\nexport function plain(){ return 1; }'};
  const realAsync={file:'src/async.mjs',_source:'import {x} from "x"; await Promise.resolve(x);'};
  assert.equal(RECIPES.research_js_async_flow.matches(commented),false);
  assert.equal(RECIPES.research_js_async_flow.matches(realAsync),true);
@@ -141,12 +141,13 @@ test('public source tree normalizer rejects binaries, secrets and unrelated file
  const repo={provider:'huggingface'};
  const items=publicSources.normalizeTreeItems(repo,[
   {type:'file',path:'src/agent.py',size:1200},
+  {type:'file',path:'app.py',size:500},
   {type:'file',path:'weights/model.bin',size:900000},
   {type:'file',path:'.env',size:20},
   {type:'file',path:'src/logo.png',size:200},
   {type:'folder',path:'src/agents',size:0}
  ]);
- assert.deepEqual(items.map(item=>item.path),['src/agent.py']);
+ assert.deepEqual(items.map(item=>item.path),['src/agent.py','app.py']);
 });
 
 test('public provider queues do not collide when repositories share a name',()=>{
