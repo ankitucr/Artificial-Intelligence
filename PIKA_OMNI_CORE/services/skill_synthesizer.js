@@ -86,7 +86,7 @@ async function synthesizeSkills(findings,registry){
    ?{file:'fixture.py',source:'import os\ndef load_data():\n    return os.getcwd()\nclass Worker:\n    pass'}
    :id==='research_js_async_flow'
     ?{file:'fixture.mjs',source:'import { promisify } from "node:util";\nawait Promise.resolve();\nexport async function load(){ await Promise.resolve(1); }'}
-    :{file:'fixture.test.js',source:'const test = require("node:test"); test("works",()=>{ assert.ok(true); });'};
+    :{file:'fixture.test.js',source:'const test = require("node:test"); test("works",()=>{ assert(true); });'};
   const modulePath=path.join(GENERATED,id+'.js'),temp=modulePath+'.tmp';
   try{
    if(!safeId(id)) throw new Error('unsafe skill id');
@@ -97,6 +97,9 @@ async function synthesizeSkills(findings,registry){
    const checked=candidate.run(fixtureInput);
    await fs.remove(tempPath);
    if(!checked||checked.success!==true||!checked.result) throw new Error('candidate self-test failed');
+   if(id==='research_python_api_surface'&&Number(checked.result.symbolCount)<2)throw new Error('Python API self-test did not discover functions/classes');
+   if(id==='research_js_async_flow'&&(Number(checked.result.asyncFunctionCount)<1||Number(checked.result.awaitCount)<2))throw new Error('JavaScript async self-test did not discover module and function awaits');
+   if(id==='research_test_surface'&&(Number(checked.result.testCaseSignals)<1||Number(checked.result.assertionSignals)<1))throw new Error('Test surface self-test did not discover tests and assertions');
    await fs.writeFile(temp,recipe.source,'utf8');
    if(await fs.pathExists(modulePath)) delete require.cache[require.resolve(modulePath)];
    await fs.rename(temp,modulePath);
