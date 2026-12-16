@@ -1,12 +1,15 @@
 'use strict';
 const fs=require('fs-extra'),path=require('path'),crypto=require('crypto'),acorn=require('acorn');
 const {compileSkillModules}=require('./skill_compiler');
+const publicSources=require('./public_code_sources');
 require('dotenv').config({path:path.join(__dirname,'../.env')});
 const DATA=path.join(__dirname,'../data'),REGISTRY=path.join(DATA,'skills_registry.json'),STATE=path.join(DATA,'repo_learning_state.json'),QUEUE=path.join(DATA,'repo_learning_queue.json'),LOG=path.join(DATA,'repo_learning.jsonl'),TEXT_LOG=path.join(DATA,'repo_learning.log'),USAGE_LOG=path.join(DATA,'skill_usage.jsonl'),PATTERNS=path.join(DATA,'learned_patterns.json'),SNAPSHOTS=path.join(DATA,'source_snapshots.json');
 const TOPICS=['autonomous code evolution','self improving software','static analysis javascript','repository mining code intelligence','continual learning software agents','program synthesis testing','software agent memory planning','incremental learning algorithms'];
 const DENY=/\.env|secret|token|credential|private|key\.pem|id_rsa/i,VERBOSE=process.env.PIKA_LEARNING_VERBOSE!=='0';
 const MAX_REPOS=Math.max(1,Math.min(4,Number(process.env.PIKA_LEARNING_REPOS_PER_CYCLE||2))),MAX_FILES=Math.max(1,Math.min(8,Number(process.env.PIKA_LEARNING_FILES_PER_REPO||6))),INTERVAL_MINUTES=Math.max(5,Number(process.env.PIKA_LEARNING_INTERVAL_MINUTES||15)),TOKEN=(process.env.GITHUB_TOKEN||'').trim();
 const QUEUE_POLL_MS=TOKEN?10000:120000;
+const ENABLED_PROVIDERS=publicSources.parseList(process.env.PIKA_PUBLIC_CODE_SOURCES||'github,gitlab,huggingface,codeberg');
+const PROVIDER_DISCOVERY_MINUTES=Math.max(5,Number(process.env.PIKA_PROVIDER_DISCOVERY_MINUTES||15));
 let busy=false;
 let runtimeStatus={status:'idle',phase:'idle',started_at:null,updated_at:new Date().toISOString(),topic:null,repository:null,files_done:0,files_total:0,repositories_done:0,queue_pending:0,blocked_until:null,message:'Waiting for first cycle'};
 class GitHubRateLimitError extends Error{constructor(message,retryAt,details={}){super(message);this.name='GitHubRateLimitError';this.retryAt=retryAt;this.details=details;}}
@@ -47,7 +50,26 @@ function log(level,message){
 }
 function setStatus(patch){runtimeStatus={...runtimeStatus,...patch,updated_at:new Date().toISOString()};}
 function retryAtFromHeaders(response,now=Date.now()){const retry=Number(response.headers.get('retry-after')||0),remaining=response.headers.get('x-ratelimit-remaining'),reset=Number(response.headers.get('x-ratelimit-reset')||0);if(retry>0)return now+retry*1000+1500;if(remaining==='0'&&reset>0)return Math.max(now+60000,reset*1000+2000);return now+60000;}
-async function getJson(url){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);try{const response=await fetch(url,{headers,signal:controller.signal});if(!response.ok){const body=await response.text().catch(()=>'');let message=body;try{message=JSON.parse(body).message||body;}catch(_){}const isRate=[403,429].includes(response.status)&&(/rate limit|secondary rate|abuse|temporarily blocked/i.test(message)||response.headers.get('x-ratelimit-remaining')==='0'||response.status===429);if(isRate)throw new GitHubRateLimitError('GitHub '+response.status+' rate limit: '+String(message).slice(0,240),retryAtFromHeaders(response),{status:response.status,remaining:response.headers.get('x-ratelimit-remaining'),reset:response.headers.get('x-ratelimit-reset'),retryAfter:response.headers.get('retry-after'),resource:response.headers.get('x-ratelimit-resource')});throw new Error('GitHub HTTP '+response.status+': '+String(message).slice(0,240));}return await response.json();}finally{clearTimeout(timer);}}
+async function getJson(url){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+ try{
+  const provider=publicSources.providerForUrl(url);
+  const requestHeaders={'User-Agent':'PIKA-Omni-Core/4.0','Accept':'application/json'};
+  // Never forward the GitHub credential to another provider.
+  if(provider==='github'){
+   requestHeaders.Accept='application/vnd.github+json';
+   if(TOKEN&&new URL(url).hostname==='api.github.com')requestHeaders.Authorization='Bearer '+TOKEN;
+  }
+  const response=await fetch(url,{headers:requestHeaders,signal:controller.signal});
+  if(!response.ok){
+   const body=await response.text().catch(()=>''),message=(()=>{try{return JSON.parse(body).message||body;}catch(_){return body;}})();
+   const isRate=[403,429].includes(response.status)&&(/rate limit|secondary rate|abuse|temporarily blocked|too many requests/i.test(message)||response.headers.get('x-ratelimit-remaining')==='0'||response.status===429);
+   if(isRate)throw new GitHubRateLimitError(provider+' HTTP '+response.status+' rate limit: '+String(message).slice(0,240),retryAtFromHeaders(response),{provider,status:response.status,remaining:response.headers.get('x-ratelimit-remaining'),reset:response.headers.get('x-ratelimit-reset'),retryAfter:response.headers.get('retry-after'),resource:response.headers.get('x-ratelimit-resource')});
+   throw new Error(provider+' HTTP '+response.status+': '+String(message).slice(0,240));
+  }
+  return await response.json();
+ }finally{clearTimeout(timer);}
+}
 async function getText(url){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
  try{
@@ -91,14 +113,66 @@ function accountRepositoryResult(report,findings){
  else report.empty_repositories=(report.empty_repositories||0)+1;
  return report;
 }
-function revisionOf(repo){return repo.full_name+'@'+(repo.pushed_at||repo.updated_at||repo.default_branch);}
-function mergeCandidates(queue,repos,seen){const map=new Map((queue||[]).filter(item=>!seen.has(item.revision)).map(item=>[item.revision,item]));for(const repo of repos||[]){if(!repo.full_name||!repo.default_branch)continue;const revision=revisionOf(repo);if(seen.has(revision)||map.has(revision))continue;map.set(revision,{full_name:repo.full_name,default_branch:repo.default_branch,revision,html_url:repo.html_url||'https://github.com/'+repo.full_name,pushed_at:repo.pushed_at||repo.updated_at||null,language:repo.language||null,queued_at:new Date().toISOString(),attempts:0});}return[...map.values()];}
+function revisionOf(repo){
+ const provider=repo.provider||'github',sourceRevision=repo.source_revision||repo.pushed_at||repo.updated_at||repo.default_branch;
+ return provider==='github'?repo.full_name+'@'+sourceRevision:provider+':'+(repo.repo_type||'')+':'+repo.full_name+'@'+sourceRevision;
+}
+function mergeCandidates(queue,repos,seen){
+ const map=new Map((queue||[]).filter(item=>!seen.has(item.revision)).map(item=>[item.revision,item]));
+ for(const repo of repos||[]){
+  if(!repo.full_name||!repo.default_branch)continue;
+  const normalized={...repo,provider:repo.provider||'github'},revision=revisionOf(normalized);
+  if(seen.has(revision)||map.has(revision))continue;
+  map.set(revision,{...normalized,revision,html_url:normalized.html_url||'https://github.com/'+normalized.full_name,pushed_at:normalized.pushed_at||normalized.updated_at||null,queued_at:new Date().toISOString(),attempts:0});
+ }
+ return[...map.values()];
+}
+function providerCooldownUntil(state,provider){
+ const value=Number(state?.provider_cooldowns?.[provider]||0);
+ return Number.isFinite(value)?value:0;
+}
+function providerIsAvailable(repo,state,now=Date.now()){
+ return providerCooldownUntil(state,repo.provider||'github')<=now;
+}
 async function loadQueue(){return await fs.readJson(QUEUE).catch(()=>({pending:[],updated_at:null}));}
 async function saveQueue(queue){await fs.writeJson(QUEUE,{pending:queue,updated_at:new Date().toISOString()},{spaces:2});setStatus({queue_pending:queue.length});}
 async function loadState(){return await fs.readJson(STATE).catch(()=>({seen:[],cycle:0,topic_cursor:0,topic_pages:{},blocked_until:null}));}
 async function saveState(state){state.updated_at=new Date().toISOString();await fs.writeJson(STATE,state,{spaces:2});}
 async function readRegistry(){return await fs.readJson(REGISTRY).catch(()=>({version:1,skills:[],sources:[]}));}
-async function studyRepository(repo,report){const full=repo.full_name;setStatus({phase:'repository_tree',repository:full,files_done:0,files_total:0,message:'Reading repository tree: '+full});log('REPO','Opening '+full+' | branch='+repo.default_branch);const tree=await getJson('https://api.github.com/repos/'+full+'/git/trees/'+encodeURIComponent(repo.default_branch)+'?recursive=1');const candidates=(tree.tree||[]).filter(item=>item.type==='blob'&&/\.(js|cjs|mjs|py)$/.test(item.path)&&/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory|plan|search)/i.test(item.path)&&!DENY.test(item.path)).slice(0,MAX_FILES);setStatus({phase:'reading_source',repository:full,files_total:candidates.length,files_done:0,message:'Found '+candidates.length+' relevant source files'});log('TREE',full+' | candidates='+candidates.length+' | truncated='+(!!tree.truncated));const findings=[];for(let index=0;index<candidates.length;index++){const file=candidates[index];setStatus({phase:'reading_source',repository:full,files_done:index+1,files_total:candidates.length,message:'Reading '+file.path});try{const source=await getText('https://raw.githubusercontent.com/'+full+'/'+repo.default_branch+'/'+file.path);const details=/\.(js|cjs|mjs)$/.test(file.path)?inspectSource(file.path,source):inspectPythonSource(file.path,source);findings.push({repo:full,url:'https://github.com/'+full+'/blob/'+repo.default_branch+'/'+file.path,_source:source,...details,summary:'Source structure and engineering patterns indexed; third-party code is not executed or copied.'});report.files++;if(/\.py$/.test(file.path))report.python_files=(report.python_files||0)+1;if(VERBOSE)log('FILE',(index+1)+'/'+candidates.length+' '+full+'/'+file.path+' | parser='+(details.parser||'acorn')+' | tags='+(details.tags||[]).join(',')+' | functions='+(details.functions||[]).length+' | classes='+(details.classes||[]).length);}catch(error){if(error instanceof GitHubRateLimitError)throw error;report.errors.push(full+'/'+file.path+': '+error.message);log('FILE-WARN',full+'/'+file.path+' | '+error.message);}await new Promise(resolve=>setTimeout(resolve,150));}log('REPO-DONE',full+' | files='+candidates.length+' | findings='+findings.length);return findings;}
+async function studyRepository(repo,report){
+ const full=repo.full_name,provider=repo.provider||'github';
+ setStatus({phase:'repository_tree',repository:full,files_done:0,files_total:0,message:'Reading '+provider+' repository tree: '+full});
+ log('REPO','Opening '+provider+':'+full+' | branch='+repo.default_branch);
+ const tree=await getJson(publicSources.repositoryTreeUrl(repo));
+ const candidates=publicSources.normalizeTreeItems(repo,tree).filter(item=>!DENY.test(item.path)).slice(0,MAX_FILES);
+ setStatus({phase:'reading_source',repository:full,files_total:candidates.length,files_done:0,message:'Found '+candidates.length+' relevant source files'});
+ log('TREE',provider+':'+full+' | candidates='+candidates.length+' | truncated='+(!!tree.truncated));
+ const findings=[];
+ for(let index=0;index<candidates.length;index++){
+  const file=candidates[index],request=publicSources.sourceRequest(repo,file.path);
+  setStatus({phase:'reading_source',repository:full,files_done:index+1,files_total:candidates.length,message:'Reading '+file.path});
+  try{
+   const source=await getText(request.url);
+   if(!String(source||'').trim()){
+    report.empty_source_files=(report.empty_source_files||0)+1;
+    log('FILE-SKIP',provider+':'+full+'/'+file.path+' | reason=empty_source');
+    continue;
+   }
+   const details=/\.(js|cjs|mjs)$/i.test(file.path)?inspectSource(file.path,source):inspectPythonSource(file.path,source);
+   findings.push({provider,repo:provider+':'+full,url:request.evidenceUrl,source_url:request.url,_source:source,...details,summary:'Source structure and engineering patterns indexed as untrusted data; third-party code is never executed or copied.'});
+   report.files++;
+   if(/\.py$/i.test(file.path))report.python_files=(report.python_files||0)+1;
+   if(VERBOSE)log('FILE',(index+1)+'/'+candidates.length+' '+provider+':'+full+'/'+file.path+' | parser='+(details.parser||'acorn')+' | tags='+(details.tags||[]).join(',')+' | functions='+(details.functions||[]).length+' | classes='+(details.classes||[]).length);
+  }catch(error){
+   if(error instanceof GitHubRateLimitError)throw error;
+   report.errors.push(provider+':'+full+'/'+file.path+': '+error.message);
+   log('FILE-WARN',provider+':'+full+'/'+file.path+' | '+error.message);
+  }
+  await new Promise(resolve=>setTimeout(resolve,150));
+ }
+ log('REPO-DONE',provider+':'+full+' | files='+candidates.length+' | findings='+findings.length);
+ return findings;
+}
 function compileSkills(findings,registry){const map=new Map((registry.skills||[]).map(skill=>[skill.id,skill]));for(const finding of findings){if(!finding.tags||!finding.tags.length)continue;for(const tag of finding.tags){const id='research_'+tag.replace(/[^a-z0-9]+/g,'_'),current=map.get(id)||{id,name:tag.replace(/-/g,' '),uses:0,examples:[]},exists=(current.examples||[]).some(item=>item.hash===finding.hash);if(!exists)current.learned_examples=(Number(current.learned_examples)||0)+1;current.updated_at=new Date().toISOString();current.examples=[...(current.examples||[]).filter(item=>item.hash!==finding.hash),{repo:finding.repo,file:finding.file,url:finding.url,hash:finding.hash,functions:(finding.functions||[]).slice(0,15).map(fn=>fn.name)}].slice(-30);current.capability=tag==='ast-analysis'?'Parse JavaScript and index function structure':tag==='validation'?'Identify test and regression-validation patterns':tag==='code-evolution'?'Study versioned patch and rollback architectures':tag==='continual-learning'?'Study feedback, dataset and incremental-learning patterns':tag==='performance'?'Study caching, queues and non-blocking execution':'Discover and index public source repositories';map.set(id,current);}}registry.skills=[...map.values()];const byHash=new Map((registry.sources||[]).map(source=>[source.hash,source]));for(const finding of findings)if(finding.url)byHash.set(finding.hash,{repo:finding.repo,file:finding.file,url:finding.url,hash:finding.hash,tags:finding.tags||[],studied_at:new Date().toISOString()});registry.sources=[...byHash.values()].slice(-1000);return registry;}
 async function useLearnedSkills(findings,registry){
  const usage=[],patterns=await fs.readJson(PATTERNS).catch(()=>({version:1,items:[]}));
