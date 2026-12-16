@@ -124,7 +124,12 @@ async function compileSkillModules(registry){
   await fs.rename(temp,target);
   generated.push({id,file:target,template_version:1});
  }
- const manifest={version:1,updated_at:new Date().toISOString(),modules:generated};
+ const manifestModules=[...generated];
+ for(const skill of registry.skills.filter(item=>item.created_by==='pika-autonomous-skill-synthesizer')){
+  const file=path.join(DIR,skill.id+'.js');
+  if(await fs.pathExists(file)&&!manifestModules.some(item=>item.id===skill.id))manifestModules.push({id:skill.id,file,template_version:skill.version||1,created_by:skill.created_by});
+ }
+ const manifest={version:1,updated_at:new Date().toISOString(),modules:manifestModules};
  await fs.writeJson(path.join(DIR,'manifest.json'),manifest,{spaces:2});
  await fs.writeJson(path.join(DATA,'skills_registry.json'),registry,{spaces:2});
  return{count:generated.length,modules:generated,skills:registry.skills.length};
