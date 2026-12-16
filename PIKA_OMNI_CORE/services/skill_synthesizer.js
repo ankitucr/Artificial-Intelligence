@@ -14,7 +14,7 @@ const TERM={
 };
 function synthLog(kind,message){
  const color=kind==='REJECTED'||kind==='ERROR'||kind==='FAILED'?TERM.RED:kind==='UPDATED'?TERM.CYAN:kind==='INVALID'?TERM.YELLOW:TERM.GREEN;
- const line='[PIKA LEARN]['+kind+'] '+message;
+ const line='[PIKA LEARN][SKILL-SYNTH]['+kind+'] '+message;
  console.log(process.env.NO_COLOR!==undefined?line:color+line+TERM.RESET);
 }
 const RECIPES={
