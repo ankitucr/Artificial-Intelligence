@@ -56,7 +56,7 @@ test('learning cycle runs local skills against studied JS and Python source',asy
  await compiler.compileSkillModules(skills);
  const findings=[
   {repo:'example/js',file:'src/agent.js',url:'https://github.com/example/js/blob/main/src/agent.js',hash:'js-hash',tags:['ast-analysis','validation','performance'],_source:'function run(){ return 1; }'},
-  {repo:'example/py',file:'src/agent.py',url:'https://github.com/example/py/blob/main/src/agent.py',hash:'py-hash',tags:['continual-learning'],_source:['async def run():','    return 1','class Agent:','    pass'].join('\\n')}
+  {repo:'example/py',file:'src/agent.py',url:'https://github.com/example/py/blob/main/src/agent.py',hash:'py-hash',tags:['continual-learning'],_source:['async def run():','    return 1','class Agent:','    pass'].join('\n')}
  ];
  const events=await useLearnedSkills(findings,skills);
  assert.equal(events.length,4);
