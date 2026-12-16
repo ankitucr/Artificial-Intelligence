@@ -21,14 +21,15 @@ function learningLogColor(level,message=''){
  const text=String(message).toUpperCase();
  if(level==='SKILL-USE')return /FAILED|ERROR/.test(text)?LOG_COLORS.RED:LOG_COLORS.GREEN;
  if(level==='SKILL-SYNTH')return /REJECTED/.test(text)?LOG_COLORS.RED:/UPDATED/.test(text)?LOG_COLORS.CYAN:LOG_COLORS.GREEN;
- if(['SKILL-FAILURE','SKILL-ERROR','CYCLE-FAIL','TIMER-ERROR','FILE-WARN','DROP'].includes(level))return LOG_COLORS.RED;
+ if(['SKILL-FAILURE','SKILL-ERROR','CYCLE-FAIL','TIMER-ERROR','DROP'].includes(level))return LOG_COLORS.RED;
+ if(level==='FILE-WARN')return LOG_COLORS.YELLOW;
  if(['SKILL-INVALID','VALIDATION-ISSUE'].includes(level))return LOG_COLORS.ORANGE;
  if(['RATE-LIMIT','RETRY','SEARCH-ERROR','DISCOVERY-PAUSE'].includes(level))return LOG_COLORS.YELLOW;
  if(['SEARCH','SEARCH-RESULT','DISCOVERY'].includes(level))return LOG_COLORS.BLUE;
  if(['QUEUE','REPO','TREE','REPO-DONE'].includes(level))return LOG_COLORS.MAGENTA;
  if(['FILE'].includes(level))return LOG_COLORS.GRAY;
  if(['CHECKPOINT','MEMORY','PATTERN'].includes(level))return LOG_COLORS.PURPLE;
- if(level==='CYCLE-DONE')return /skill_failures=[1-9]|validation_issues=[1-9]|errors=[1-9]/.test(text)?LOG_COLORS.YELLOW:LOG_COLORS.GREEN;
+ if(level==='CYCLE-DONE')return /SKILL_FAILURES=[1-9]|VALIDATION_ISSUES=[1-9]|ERRORS=[1-9]/.test(text)?LOG_COLORS.YELLOW:LOG_COLORS.GREEN;
  if(['CYCLE-START','SCHEDULER','LOOP-NEXT','SLEEP','BOOT','LEGEND'].includes(level))return LOG_COLORS.CYAN;
  if(['SKILLS-READY','SKILLS-UPGRADED','SKILL-METRICS'].includes(level))return LOG_COLORS.WHITE;
  return LOG_COLORS.WHITE;
