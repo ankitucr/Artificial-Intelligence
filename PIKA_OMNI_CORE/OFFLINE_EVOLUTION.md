@@ -23,6 +23,15 @@
 - Use `run skill research_continual_learning` to analyse recent local learning records.
 - Generated modules stay in the device's data directory and are recreated from the reviewed compiler templates when needed.
 
+
+## Autonomous skill synthesis (new)
+- `services/skill_synthesizer.js` detects capability gaps from the current repository batch and proposes task-specific skills from a small reviewed recipe catalogue.
+- Each candidate is written to a temporary module, loaded and run against a fixed self-test fixture. A candidate that fails is rejected and is not registered.
+- Passing skills are registered with `created_by=pika-autonomous-skill-synthesizer`, source evidence (repository, file and hash), version and self-test status; PIKA then runs the new skill against the matching source in the same cycle.
+- Initial synthesis recipes: Python API surface mapping, JavaScript async-flow mapping and test-surface mapping. The catalogue can be extended with more reviewed primitives.
+- This is genuine autonomous candidate selection, module generation, self-testing, registration and immediate use, but it is not unrestricted invention of arbitrary algorithms. Repository code remains untrusted input and is never copied into or executed as a skill.
+- New terminal events: `[SKILL-SYNTH] CREATED/REJECTED`. Cycle reports include `skills_created`.
+
 ## GitHub rate limits
 Anonymous public REST API access has a small per-IP request budget. PIKA therefore uses serial requests, one search page per cycle, a small repository batch, checkpointing and response-header-aware backoff. An optional personal token can be supplied locally as `GITHUB_TOKEN=...` in `.env`; it is never committed to GitHub. This token only authenticates public GitHub API requests and is not an LLM key.
 
