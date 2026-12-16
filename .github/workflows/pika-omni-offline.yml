@@ -2,7 +2,7 @@ name: PIKA Omni Offline CI
 
 on:
   push:
-    branches: [pika-omni-offline-evolution]
+    branches: [main, pika-omni-offline-evolution]
     paths:
       - "PIKA_OMNI_CORE/**"
       - ".github/workflows/pika-omni-offline.yml"
