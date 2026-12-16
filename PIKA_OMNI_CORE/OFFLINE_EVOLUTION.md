@@ -93,5 +93,6 @@ Safety boundary: source fetched from public repositories is never executed. It i
 - Python API-surface synthesis is restricted to `.py` findings that expose at least two discovered functions/classes. It cannot be dispatched to JavaScript test files.
 - JavaScript AST, syntax-validation, static-performance and async-flow skills receive the source filename. `.mjs` inputs are parsed as ECMAScript modules, including import/export and top-level await; other JS extensions retain unambiguous parsing.
 - Synthesized skill self-tests validate capability-specific output, not merely a truthy result: Python symbol discovery, ESM async/await discovery, or test/assertion discovery.
+- Existing synthesized modules carry a recipe version. At the start of each learning cycle, PIKA self-tests and upgrades stale modules atomically, preserving usage counts and source examples; this also runs when the repository queue is empty.
 - Every synthesized execution records elapsed time, file, repository, result and error in the JSONL usage log.
 - Failed skill runs are accumulated under `last_report.skill_failures`, logged as `[SKILL-FAILURE]`, and cause cycle status `completed_with_warnings`. They remain separate from repository/network errors.
