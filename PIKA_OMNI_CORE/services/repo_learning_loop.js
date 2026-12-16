@@ -184,7 +184,10 @@ async function useLearnedSkills(findings,registry){
   if(!String(finding._source||'').trim()){log('SKILL-SKIP',(finding.repo||'unknown')+'/'+finding.file+' | reason=empty_source');continue;}
   const ids=[];
   if(/\.py$/i.test(finding.file))ids.push('research_python_structure');
-  else if(/\.(js|cjs|mjs)$/i.test(finding.file))ids.push('research_ast_analysis','research_validation','research_performance');
+  else if(/\.(js|cjs|mjs)$/i.test(finding.file)){
+   if(finding.parseable===false)ids.push('research_validation');
+   else ids.push('research_ast_analysis','research_validation','research_performance');
+  }
   for(const id of ids){
    const skill=(registry.skills||[]).find(item=>item.id===id),modulePath=path.join(DATA,'generated_skills',id+'.js');
    if(!skill||!await fs.pathExists(modulePath))continue;
