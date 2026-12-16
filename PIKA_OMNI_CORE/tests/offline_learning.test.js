@@ -59,10 +59,12 @@ test('learning cycle runs local skills against studied JS and Python source',asy
   {repo:'example/py',file:'src/agent.py',url:'https://github.com/example/py/blob/main/src/agent.py',hash:'py-hash',tags:['continual-learning'],_source:['async def run():','    return 1','class Agent:','    pass'].join('\n')}
  ];
  const events=await useLearnedSkills(findings,skills);
- assert.equal(events.length,4);
+ assert.equal(events.length,6);
  assert.ok(events.every(event=>event.success));
  assert.ok(events.some(event=>event.skill==='research_python_structure'));
  assert.ok(events.some(event=>event.skill==='research_ast_analysis'));
+ assert.ok(events.some(event=>event.skill==='research_continual_learning'));
+ assert.ok(events.some(event=>event.skill==='research_repository_research'));
  const registry=await fs.readJson(path.join(__dirname,'../data/skills_registry.json'));
  assert.ok(registry.skills.find(skill=>skill.id==='research_ast_analysis').uses>=1);
 });
