@@ -33,7 +33,16 @@ module.exports={run};`
  research_js_async_flow:{
   name:'JavaScript Async Flow Mapper',
   capability:'Map async functions, await sites and promise-related control flow.',
-  matches:f=>/\.(js|cjs|mjs)$/i.test(f.file)&&((f._source||'').includes('async')||String(f._source||'').includes('await')),
+  matches:f=>{
+   if(!/\\.(js|cjs|mjs)$/i.test(String(f.file||'')))return false;
+   const source=String(f._source||'');if(!source)return false;
+   try{
+    const ast=require('acorn').parse(source,{ecmaVersion:'latest',sourceType:/\\.mjs$/i.test(f.file)?'module':'unambiguous',allowHashBang:true});
+    let found=false;
+    (function walk(node){if(!node||typeof node!=='object'||found)return;if(node.type==='AwaitExpression'||(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(node.type)&&node.async)){found=true;return;}for(const [key,value] of Object.entries(node)){if(['start','end','loc'].includes(key))continue;if(Array.isArray(value))value.forEach(walk);else if(value&&typeof value==='object')walk(value);}})(ast);
+    return found;
+   }catch(_){return false;}
+  },
   source:`'use strict';
 const acorn=require('acorn');
 function run(input={}) {
