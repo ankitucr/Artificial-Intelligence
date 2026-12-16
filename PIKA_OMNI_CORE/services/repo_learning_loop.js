@@ -14,7 +14,6 @@ let busy=false;
 let runtimeStatus={status:'idle',phase:'idle',started_at:null,updated_at:new Date().toISOString(),topic:null,repository:null,files_done:0,files_total:0,repositories_done:0,queue_pending:0,blocked_until:null,message:'Waiting for first cycle'};
 class GitHubRateLimitError extends Error{constructor(message,retryAt,details={}){super(message);this.name='GitHubRateLimitError';this.retryAt=retryAt;this.details=details;}}
 class SourceTooLargeError extends Error{constructor(message){super(message);this.name='SourceTooLargeError';}}
-const headers={'User-Agent':'PIKA-Omni-Core/4.0','Accept':'application/vnd.github+json'};if(TOKEN)headers.Authorization='Bearer '+TOKEN;
 const LOG_COLORS={
  RESET:'\x1b[0m',BOLD:'\x1b[1m',CYAN:'\x1b[38;5;51m',BLUE:'\x1b[38;5;39m',
  MAGENTA:'\x1b[38;5;213m',GRAY:'\x1b[38;5;244m',GREEN:'\x1b[38;5;82m',
