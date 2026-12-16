@@ -83,9 +83,9 @@ async function synthesizeSkills(findings,registry){
   const evidence=findings.filter(recipe.matches).slice(0,12);
   if(!evidence.length) continue;
   const fixtureInput=id==='research_python_api_surface'
-   ?{file:'fixture.py',source:'import os\\ndef load_data():\\n    return os.getcwd()\\nclass Worker:\\n    pass'}
+   ?{file:'fixture.py',source:'import os\ndef load_data():\n    return os.getcwd()\nclass Worker:\n    pass'}
    :id==='research_js_async_flow'
-    ?{file:'fixture.mjs',source:'import { promisify } from "node:util";\\nawait Promise.resolve();\\nexport async function load(){ await Promise.resolve(1); }'}
+    ?{file:'fixture.mjs',source:'import { promisify } from "node:util";\nawait Promise.resolve();\nexport async function load(){ await Promise.resolve(1); }'}
     :{file:'fixture.test.js',source:'const test = require("node:test"); test("works",()=>{ assert.ok(true); });'};
   const modulePath=path.join(GENERATED,id+'.js'),temp=modulePath+'.tmp';
   try{
@@ -131,12 +131,12 @@ async function useSynthesizedSkills(findings,registry){
     const started=Date.now();
     const result=require(file).run({source:finding._source||'',file:finding.file});
     const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,success:!!result?.success,duration_ms:Date.now()-started,summary:JSON.stringify(result?.result||{}).slice(0,500),error:result?.error||(!result?.success?'Skill returned success=false':null),generated_skill:true};
-    await fs.appendFile(USAGE,JSON.stringify(event)+'\\n');events.push(event);
+    await fs.appendFile(USAGE,JSON.stringify(event)+'\n');events.push(event);
     skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result=event.success?'success':'failed';
     console.log('[PIKA LEARN][SKILL-USE] '+skill.id+' | '+(event.success?'SUCCESS':'FAILED')+' | '+finding.repo+'/'+finding.file+(event.error?' | error='+event.error:''));
    }catch(error){
     const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,success:false,duration_ms:0,summary:null,error:error.message,generated_skill:true};
-    await fs.appendFile(USAGE,JSON.stringify(event)+'\\n');events.push(event);
+    await fs.appendFile(USAGE,JSON.stringify(event)+'\n');events.push(event);
     skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result='failed';
     console.log('[PIKA LEARN][SKILL-ERROR] '+skill.id+' | '+finding.repo+'/'+finding.file+' | '+error.message);
    }
