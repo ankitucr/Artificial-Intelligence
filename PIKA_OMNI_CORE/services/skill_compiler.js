@@ -135,6 +135,6 @@ async function compileSkillModules(registry){
  const manifest={version:1,updated_at:new Date().toISOString(),modules:manifestModules};
  await fs.writeJson(path.join(DIR,'manifest.json'),manifest,{spaces:2});
  await fs.writeJson(path.join(DATA,'skills_registry.json'),registry,{spaces:2});
- return{count:generated.length,modules:generated,skills:registry.skills.length};
+ return{count:generated.length,total_count:manifestModules.length,modules:manifestModules,base_modules:generated.length,synthesized_modules:manifestModules.length-generated.length,skills:registry.skills.length};
 }
 module.exports={compileSkillModules,TEMPLATES,BASE_SKILLS,ensureBaseSkills};
