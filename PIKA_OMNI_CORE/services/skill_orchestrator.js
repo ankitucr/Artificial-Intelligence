@@ -20,7 +20,7 @@ const FIXTURES={
  research_security_surface:{file:'unsafe.py',source:'import subprocess\nsubprocess.run(command, shell=True)\nvalue = eval(user_input)'},
  research_dependency_surface:{file:'imports.py',source:'import os\nfrom pathlib import Path\nimport requests'},
  research_config_surface:{file:'config.js',source:"const key=process.env.API_KEY; const region=process.env['AWS_REGION'];"},
- research_documentation_surface:{file:'README.md',source:['# PIKA Agent','','## Usage','See [guide](https://example.invalid/guide).','','~~~js','run();','~~~'].join('\\n')},
+ research_documentation_surface:{file:'README.md',source:['# PIKA Agent','','## Usage','See [guide](https://example.invalid/guide).','','~~~js','run();','~~~'].join('\n')},
  research_manifest_surface:{file:'package.json',source:'{"name":"fixture","dependencies":{"acorn":"1"},"scripts":{"test":"node --test"}}'}
 };
 function validateHealthResult(id,result){
