@@ -93,25 +93,25 @@ module.exports={run};`
  research_api_contract:{
   name:'API Contract Mapper',
   capability:'Extract route methods and literal route paths from common JavaScript and Python web frameworks.',
-  matches:f=>/\\.(js|cjs|mjs|py)$/i.test(f.file)&&/(?:\\b(?:app|router|bp|api)\\s*\\.\\s*(?:get|post|put|patch|delete|route)\\s*\\(|@(?:app|router|bp)\\s*\\.\\s*(?:get|post|put|patch|delete)\\s*\\()/i.test(f._source||''),
+  matches:f=>/\.(js|cjs|mjs|py)$/i.test(f.file)&&/(?:\b(?:app|router|bp|api)\s*\.\s*(?:get|post|put|patch|delete|route)\s*\(|@(?:app|router|bp)\s*\.\s*(?:get|post|put|patch|delete)\s*\()/i.test(f._source||''),
   source:"'use strict';\nfunction run(input={}) {\n const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};\n const routes=[],patterns=[\n  {regex:/\\b(?:app|router|bp|api)\\s*\\.\\s*(get|post|put|patch|delete|route)\\s*\\(\\s*(['\"])([^'\"]+)\\2/gi,framework:'javascript-router'},\n  {regex:/@(?:app|router|bp)\\s*\\.\\s*(get|post|put|patch|delete)\\s*\\(\\s*(['\"])([^'\"]+)\\2/gi,framework:'python-decorator'}\n ];\n for(const item of patterns){let match;while((match=item.regex.exec(source)))routes.push({method:match[1].toUpperCase(),path:match[3],framework:item.framework,line:source.slice(0,match.index).split(/\\r?\\n/).length});}\n return{success:true,result:{routeCount:routes.length,routes}};\n}\nmodule.exports={run};"
  },
  research_security_surface:{
   name:'Static Security Surface Scanner',
   capability:'Flag heuristic dynamic execution, shell and deserialization call sites without executing source.',
-  matches:f=>/\\.(js|cjs|mjs|py)$/i.test(f.file)&&/(?:\\beval\\s*\\(|\\bexec\\s*\\(|child_process|subprocess\\s*\\.|os\\.system\\s*\\(|shell\\s*=\\s*true|pickle\\.loads\\s*\\(|yaml\\.load\\s*\\()/i.test(f._source||''),
+  matches:f=>/\.(js|cjs|mjs|py)$/i.test(f.file)&&/(?:\beval\s*\(|\bexec\s*\(|child_process|subprocess\s*\.|os\.system\s*\(|shell\s*=\s*true|pickle\.loads\s*\(|yaml\.load\s*\()/i.test(f._source||''),
   source:"'use strict';\nfunction run(input={}) {\n const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};\n const rules=[\n  ['dynamic-code-execution',/\\b(?:eval|exec)\\s*\\(/i],\n  ['child-process',/\\b(?:child_process|subprocess)\\b/i],\n  ['shell-execution',/\\b(?:os\\.system|shell\\s*=\\s*true)\\b/i],\n  ['unsafe-deserialization',/\\b(?:pickle\\.loads|yaml\\.load)\\s*\\(/i]\n ];\n const findings=[],lines=source.split(/\\r?\\n/);\n for(let i=0;i<lines.length;i++){\n  const line=lines[i].replace(/\\/\\/.*$|#.*$/,'');\n  for(const [category,regex] of rules)if(regex.test(line))findings.push({category,line:i+1,signal:line.trim().slice(0,180)});\n }\n return{success:true,result:{heuristic:true,securitySignals:findings.length,findings,warning:'Static heuristic only; review context and data flow before deciding severity.'}};\n}\nmodule.exports={run};"
  },
  research_dependency_surface:{
   name:'Dependency and Import Mapper',
   capability:'Map source imports and module dependencies without installing or executing them.',
-  matches:f=>/\\.(js|cjs|mjs|py)$/i.test(f.file)&&/(?:^\\s*import\\s|^\\s*from\\s+[.\\w]+\\s+import|require\\s*\\(|import\\s*\\()/m.test(f._source||''),
+  matches:f=>/\.(js|cjs|mjs|py)$/i.test(f.file)&&/(?:^\s*import\s|^\s*from\s+[.\w]+\s+import|require\s*\(|import\s*\()/m.test(f._source||''),
   source:"'use strict';\nfunction run(input={}) {\n const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};\n const dependencies=[],lines=source.split(/\\r?\\n/);\n for(let i=0;i<lines.length;i++){\n  const line=lines[i],matches=[\n   line.match(/\\bimport\\s+(?:[^'\"]+?\\s+from\\s+)?(['\"])([^'\"]+)\\1/),\n   line.match(/\\brequire\\s*\\(\\s*(['\"])([^'\"]+)\\1\\s*\\)/),\n   line.match(/^\\s*from\\s+([.\\w]+)\\s+import/),\n   line.match(/^\\s*import\\s+([.\\w]+)/)\n  ].filter(Boolean);\n  for(const m of matches){const name=m[2]||m[1];if(name&&!dependencies.some(x=>x.name===name))dependencies.push({name,line:i+1,relative:name.startsWith('.')});}\n }\n return{success:true,result:{dependencyCount:dependencies.length,dependencies}};\n}\nmodule.exports={run};"
  },
  research_config_surface:{
   name:'Configuration Access Mapper',
   capability:'List environment-variable names referenced by source without collecting or printing values.',
-  matches:f=>/\\.(js|cjs|mjs|py)$/i.test(f.file)&&/(?:process\\.env\\s*\\.|process\\.env\\s*\\[|os\\.environ|getenv\\s*\\()/i.test(f._source||''),
+  matches:f=>/\.(js|cjs|mjs|py)$/i.test(f.file)&&/(?:process\.env\s*\.|process\.env\s*\[|os\.environ|getenv\s*\()/i.test(f._source||''),
   source:"'use strict';\nfunction run(input={}) {\n const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};\n const names=new Set();\n for(const regex of [/\\bprocess\\.env\\.([A-Z][A-Z0-9_]*)/g,/\\bprocess\\.env\\[['\"]([A-Z][A-Z0-9_]*)['\"]\\]/g,/\\bos\\.environ\\[['\"]([A-Z][A-Z0-9_]*)['\"]\\]/g,/\\b(?:os\\.)?getenv\\s*\\(\\s*['\"]([A-Z][A-Z0-9_]*)['\"]/g]){\n  let match;while((match=regex.exec(source)))names.add(match[1]);\n }\n return{success:true,result:{environmentVariableCount:names.size,names:[...names].sort(),valuesCollected:false}};\n}\nmodule.exports={run};"
  }
 };
@@ -136,8 +136,8 @@ async function synthesizeSkills(findings,registry){
     ?{file:'fixture.mjs',source:'import { promisify } from "node:util";\nawait Promise.resolve();\nexport async function load(){ await Promise.resolve(1); }'}
     :{file:'fixture.test.js',source:'const test = require("node:test"); test("works",()=>{ assert(true); });'};
   if(id==='research_api_contract')Object.assign(fixtureInput,{file:'routes.js',source:"const router=require('express').Router(); router.get('/health',handler);"});
-  if(id==='research_security_surface')Object.assign(fixtureInput,{file:'unsafe.py',source:'import subprocess\\nsubprocess.run(command, shell=True)\\nvalue = eval(user_input)'});
-  if(id==='research_dependency_surface')Object.assign(fixtureInput,{file:'imports.py',source:'import os\\nfrom pathlib import Path\\nimport requests'});
+  if(id==='research_security_surface')Object.assign(fixtureInput,{file:'unsafe.py',source:'import subprocess\nsubprocess.run(command, shell=True)\nvalue = eval(user_input)'});
+  if(id==='research_dependency_surface')Object.assign(fixtureInput,{file:'imports.py',source:'import os\nfrom pathlib import Path\nimport requests'});
   if(id==='research_config_surface')Object.assign(fixtureInput,{file:'config.js',source:"const key=process.env.API_KEY; const region=process.env['AWS_REGION'];"});
   const tempPath=path.join(GENERATED,'.'+id+'.selftest.js'),temp=modulePath+'.tmp';
   try{
