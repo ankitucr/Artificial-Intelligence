@@ -368,21 +368,23 @@ test('autonomous synthesizer creates, self-tests and immediately uses evidence-m
   {repo:'example/python',file:'src/api.py',url:'https://github.com/example/python/blob/main/src/api.py',hash:'py-api',functions:[{name:'load'},{name:'health'}],classes:[{name:'Worker'}],_source:"import os\nfrom flask import Flask\napp=Flask(__name__)\n@app.get('/health')\ndef health(): return os.getenv('APP_MODE')\nclass Worker: pass"},
   {repo:'example/js',file:'src/async.mjs',url:'https://github.com/example/js/blob/main/src/async.mjs',hash:'js-async',_source:'import { readFile } from "node:fs/promises";\nawait Promise.resolve();\nconst router = require("express").Router(); router.post("/run", run);\nconst key=process.env.API_KEY;\nexport async function load(){ await Promise.resolve(1); }'},
   {repo:'example/tests',file:'tests/agent.test.js',url:'https://github.com/example/tests/blob/main/tests/agent.test.js',hash:'js-test',_source:'const test=require("node:test"); test("works",()=>{ assert.ok(true); });'},
-  {repo:'example/security',file:'src/runner.py',url:'https://github.com/example/security/blob/main/src/runner.py',hash:'py-security',_source:'import subprocess\nsubprocess.run(command, shell=True)\nvalue = eval(user_input)'}
+  {repo:'example/security',file:'src/runner.py',url:'https://github.com/example/security/blob/main/src/runner.py',hash:'py-security',_source:'import subprocess\nsubprocess.run(command, shell=True)\nvalue = eval(user_input)'},
+  {repo:'example/docs',file:'README.md',url:'https://github.com/example/docs/blob/main/README.md',hash:'docs-card',_source:['# Model Card','','## Usage','Read the [guide](https://example.invalid/guide).','','~~~python','run();','~~~'].join('\n')},
+  {repo:'example/manifest',file:'package.json',url:'https://github.com/example/manifest/blob/main/package.json',hash:'manifest',_source:'{"name":"fixture","dependencies":{"acorn":"1"},"scripts":{"test":"node --test"}}'}
  ];
  const synthesis=await synthesizeSkills(findings,registry);
  const created=synthesis.created;
- assert.equal(created.length,7);
+ assert.equal(created.length,9);
  assert.equal(synthesis.updated.length,0);
- assert.ok(created.every(skill=>skill.self_test==='passed'&&skill.created_by==='pika-autonomous-skill-synthesizer'&&skill.recipe_version===3));
+ assert.ok(created.every(skill=>skill.self_test==='passed'&&skill.created_by==='pika-autonomous-skill-synthesizer'&&skill.recipe_version===4));
  const usage=await useSynthesizedSkills(findings,registry);
- assert.equal(usage.length,12);
+ assert.equal(usage.length,16);
  assert.ok(usage.every(event=>event.success));
  assert.ok(usage[0].summary.includes('symbolCount'));
  assert.ok(registry.skills.every(skill=>skill.uses>=1));
 });
 
-test('health observer checks all seven base and seven generated skills sequentially',async()=>{
+test('health observer checks all seven base and nine generated skills sequentially',async()=>{
  const compiler=require('../services/skill_compiler');
  const registry=compiler.ensureBaseSkills({skills:[],sources:[]});
  await compiler.compileSkillModules(registry);
@@ -390,15 +392,17 @@ test('health observer checks all seven base and seven generated skills sequentia
   {repo:'example/python',file:'src/api.py',url:'https://github.com/example/python/blob/main/src/api.py',hash:'py-health',functions:[{name:'load'},{name:'health'}],classes:[{name:'Worker'}],_source:"import os\nfrom flask import Flask\napp=Flask(__name__)\n@app.get('/health')\ndef health(): return os.getenv('APP_MODE')\nclass Worker: pass"},
   {repo:'example/js',file:'src/async.mjs',url:'https://github.com/example/js/blob/main/src/async.mjs',hash:'js-health',_source:'import {readFile} from "node:fs/promises"; await readFile("x"); export async function load(){ await Promise.resolve(1); }'},
   {repo:'example/tests',file:'tests/agent.test.js',url:'https://github.com/example/tests/blob/main/tests/agent.test.js',hash:'test-health',_source:'const test=require("node:test"); test("works",()=>{ assert(true); });'},
-  {repo:'example/security',file:'src/runner.py',url:'https://github.com/example/security/blob/main/src/runner.py',hash:'security-health',_source:'import subprocess\nsubprocess.run(command, shell=True)\nvalue = eval(user_input)'}
+  {repo:'example/security',file:'src/runner.py',url:'https://github.com/example/security/blob/main/src/runner.py',hash:'security-health',_source:'import subprocess\nsubprocess.run(command, shell=True)\nvalue = eval(user_input)'},
+  {repo:'example/docs',file:'README.md',url:'https://github.com/example/docs/blob/main/README.md',hash:'docs-health',_source:['# Model Card','','## Usage','See [guide](https://example.invalid/guide).','','~~~python','run();','~~~'].join('\n')},
+  {repo:'example/manifest',file:'package.json',url:'https://github.com/example/manifest/blob/main/package.json',hash:'manifest-health',_source:'{"name":"fixture","dependencies":{"acorn":"1"},"scripts":{"test":"node --test"}}'}
  ];
  await synthesizeSkills(findings,registry);
  await compiler.compileSkillModules(registry);
  const result=await runSkillHealthSweep(registry);
- assert.equal(result.checked,14);
+ assert.equal(result.checked,16);
  assert.equal(result.failed,0);
  assert.equal(result.skipped,0);
- assert.equal(result.passed,14);
+ assert.equal(result.passed,16);
 });
 
 test('existing synthesized skills upgrade their recipe without resetting learned usage',async()=>{
@@ -412,7 +416,7 @@ test('existing synthesized skills upgrade their recipe without resetting learned
  assert.equal(result.updated.length,1);
  assert.equal(registry.skills[0].uses,17);
  assert.equal(registry.skills[0].version,2);
- assert.equal(registry.skills[0].recipe_version,3);
+ assert.equal(registry.skills[0].recipe_version,4);
  assert.ok(registry.skills[0].examples.some(item=>item.hash==='old-example'));
  delete require.cache[require.resolve(modulePath)];
  const esm='import { readFile } from "node:fs/promises";\nawait Promise.resolve();\nexport async function load(){ await Promise.resolve(1); }';
