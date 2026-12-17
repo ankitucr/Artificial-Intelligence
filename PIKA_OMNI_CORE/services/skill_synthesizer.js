@@ -7,7 +7,7 @@ const crypto=require('crypto');
 const DATA=path.join(__dirname,'../data');
 const GENERATED=path.join(DATA,'generated_skills');
 const USAGE=path.join(DATA,'skill_usage.jsonl');
-const RECIPE_VERSION=3;
+const RECIPE_VERSION=4;
 const TERM={
  RESET:'\x1b[0m',GREEN:'\x1b[38;5;82m',CYAN:'\x1b[38;5;51m',
  RED:'\x1b[38;5;196m',YELLOW:'\x1b[38;5;226m'
@@ -113,6 +113,18 @@ module.exports={run};`
   capability:'List environment-variable names referenced by source without collecting or printing values.',
   matches:f=>/\.(js|cjs|mjs|py)$/i.test(f.file)&&/(?:process\.env\s*\.|process\.env\s*\[|os\.environ|getenv\s*\()/i.test(f._source||''),
   source:"'use strict';\nfunction run(input={}) {\n const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};\n const names=new Set();\n for(const regex of [/\\bprocess\\.env\\.([A-Z][A-Z0-9_]*)/g,/\\bprocess\\.env\\[['\"]([A-Z][A-Z0-9_]*)['\"]\\]/g,/\\bos\\.environ\\[['\"]([A-Z][A-Z0-9_]*)['\"]\\]/g,/\\b(?:os\\.)?getenv\\s*\\(\\s*['\"]([A-Z][A-Z0-9_]*)['\"]/g]){\n  let match;while((match=regex.exec(source)))names.add(match[1]);\n }\n return{success:true,result:{environmentVariableCount:names.size,names:[...names].sort(),valuesCollected:false}};\n}\nmodule.exports={run};"
+ },
+ research_documentation_surface:{
+  name:'Documentation and Model Card Mapper',
+  capability:'Extract headings, links, code examples and documentation size from public Markdown without executing examples.',
+  matches:f=>/\.md$/i.test(f.file)&&(/^\s{0,3}#{1,6}\s+/m.test(f._source||'')||/readme|model[-_]?card/i.test(f.file)),
+  source:"'use strict';\nfunction run(input={}) {\n const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};\n const lines=source.split(/\\r?\\n/),headings=[],links=[],fences=[];let opened=null;\n for(let i=0;i<lines.length;i++){\n  const line=lines[i],heading=line.match(/^\\s{0,3}(#{1,6})\\s+(.+?)\\s*#*\\s*$/);\n  if(heading)headings.push({level:heading[1].length,title:heading[2].slice(0,180),line:i+1});\n  for(const match of line.matchAll(/!?\\[([^\\]]{1,100})\\]\\((https?:\\/\\/[^)\\s]+)\\)/g))links.push({label:match[1],url:match[2]});\n  const trimmed=line.trimStart();if(trimmed.startsWith(String.fromCharCode(96).repeat(3))||trimmed.startsWith('~~~')){if(opened===null)opened=i+1;else{fences.push({startLine:opened,endLine:i+1});opened=null;}}\n }\n return{success:true,result:{headingCount:headings.length,headings:headings.slice(0,100),linkCount:links.length,links:links.slice(0,100),codeFenceCount:fences.length,wordCount:(source.match(/\\b[\\w-]+\\b/g)||[]).length}};\n}\nmodule.exports={run};"
+ },
+ research_manifest_surface:{
+  name:'Project and Model Manifest Mapper',
+  capability:'Inspect JSON package and model manifests without exposing configuration values.',
+  matches:f=>/\.json$/i.test(f.file)&&/(dependencies|architectures|model_type|pipeline_tag|scripts|dataset_info)/i.test(f._source||''),
+  source:"'use strict';\nfunction run(input={}) {\n const source=String(input.source||'');if(!source)return{success:false,error:'input.source is required'};\n let data;try{data=JSON.parse(source);}catch(error){return{success:false,error:'Invalid JSON manifest: '+error.message};}\n const root=data&&typeof data==='object'&&!Array.isArray(data)?data:{},sections=[];\n for(const key of ['dependencies','devDependencies','optionalDependencies','peerDependencies','scripts','architectures','model_type','pipeline_tag','datasets']){\n  if(Object.prototype.hasOwnProperty.call(root,key)){const value=root[key];sections.push({name:key,kind:Array.isArray(value)?'array':typeof value,count:value&&typeof value==='object'?Object.keys(value).length:null});}\n }\n return{success:true,result:{validJson:true,topLevelKeys:Object.keys(root).slice(0,100),sectionCount:sections.length,sections,valuesExposed:false}};\n}\nmodule.exports={run};"
  }
 };
 
@@ -134,7 +146,9 @@ async function synthesizeSkills(findings,registry){
    ?{file:'fixture.py',source:'import os\ndef load_data():\n    return os.getcwd()\nclass Worker:\n    pass'}
    :id==='research_js_async_flow'
     ?{file:'fixture.mjs',source:'import { promisify } from "node:util";\nawait Promise.resolve();\nexport async function load(){ await Promise.resolve(1); }'}
-    :{file:'fixture.test.js',source:'const test = require("node:test"); test("works",()=>{ assert(true); });'};
+    :id==='research_documentation_surface'?{file:'README.md',source:['# PIKA Agent','','## Usage','See [guide](https://example.invalid/guide).','','~~~js','run();','~~~'].join('\\n')}
+    :id==='research_manifest_surface'?{file:'package.json',source:'{"name":"fixture","dependencies":{"acorn":"1"},"scripts":{"test":"node --test"}}'}
+     :{file:'fixture.test.js',source:'const test = require("node:test"); test("works",()=>{ assert(true); });'};
   if(id==='research_api_contract')Object.assign(fixtureInput,{file:'routes.js',source:"const router=require('express').Router(); router.get('/health',handler);"});
   if(id==='research_security_surface')Object.assign(fixtureInput,{file:'unsafe.py',source:'import subprocess\nsubprocess.run(command, shell=True)\nvalue = eval(user_input)'});
   if(id==='research_dependency_surface')Object.assign(fixtureInput,{file:'imports.py',source:'import os\nfrom pathlib import Path\nimport requests'});
@@ -155,6 +169,8 @@ async function synthesizeSkills(findings,registry){
    if(id==='research_security_surface'&&Number(checked.result.securitySignals)<1)throw new Error('Security self-test did not discover a static risk signal');
    if(id==='research_dependency_surface'&&Number(checked.result.dependencyCount)<2)throw new Error('Dependency self-test did not discover imports');
    if(id==='research_config_surface'&&Number(checked.result.environmentVariableCount)<2)throw new Error('Config self-test did not discover environment names');
+   if(id==='research_documentation_surface'&&(Number(checked.result.headingCount)<2||Number(checked.result.codeFenceCount)<1))throw new Error('Documentation self-test did not discover headings and code fences');
+   if(id==='research_manifest_surface'&&(checked.result.validJson!==true||Number(checked.result.sectionCount)<2||checked.result.valuesExposed!==false))throw new Error('Manifest self-test did not discover sections safely');
    await fs.writeFile(temp,recipe.source,'utf8');
    if(moduleExists)delete require.cache[require.resolve(modulePath)];
    await fs.rename(temp,modulePath);
