@@ -266,7 +266,7 @@ async function useLearnedSkills(findings,registry){
     }catch(error){log('SKILL-ERROR',finding.repo+'/'+finding.file+' -> '+id+' | '+error.message);}
    }
   }
-  snapshotMap[key]={hash:finding.hash,source:String(finding._source||'').slice(0,20000),updated_at:new Date().toISOString()};
+  snapshotMap[key]={repo:finding.repo,file:finding.file,provider:finding.provider||'github',url:finding.url||null,source_url:finding.source_url||null,repository_revision:finding.repository_revision||null,license:finding.license||null,tags:finding.tags||[],hash:finding.hash,source:String(finding._source||'').slice(0,20000),updated_at:new Date().toISOString()};
  }
  const snapshotEntries=Object.entries(snapshotMap).slice(-100);snapshots.items=Object.fromEntries(snapshotEntries);snapshots.updated_at=new Date().toISOString();await fs.writeJson(SNAPSHOTS,snapshots,{spaces:2});
  const compact=new Map();for(const item of items)compact.set(item.source_hash+'|'+item.skill,item);
@@ -274,6 +274,25 @@ async function useLearnedSkills(findings,registry){
  await fs.writeJson(PATTERNS,patterns,{spaces:2});
  await fs.writeJson(REGISTRY,registry,{spaces:2});
  return usage;
+}
+async function loadMaintenanceFindings(state,excludeHashes=new Set()){
+ const snapshots=await fs.readJson(SNAPSHOTS).catch(()=>({items:{}}));
+ const entries=Object.entries(snapshots.items||{}).filter(([key,item])=>item&&String(item.source||'').trim()&&!excludeHashes.has(item.hash));
+ if(!entries.length)return[];
+ const limit=Math.max(1,Math.min(16,Number(process.env.PIKA_MAINTENANCE_FILES_PER_CYCLE||6)));
+ const start=Math.max(0,Number(state.maintenance_cursor)||0)%entries.length;
+ const selected=[];
+ for(let offset=0;offset<Math.min(limit,entries.length);offset++){
+  const entry=entries[(start+offset)%entries.length];
+  const key=entry[0],snapshot=entry[1],separator=key.lastIndexOf('/');
+  const repo=snapshot.repo||(separator>0?key.slice(0,separator):'local-snapshot');
+  const file=snapshot.file||(separator>=0?key.slice(separator+1):key);
+  const source=String(snapshot.source||'');
+  const details=/\.py$/i.test(file)?inspectPythonSource(file,source):inspectSource(file,source);
+  selected.push({repo,file,provider:snapshot.provider||'github',url:snapshot.url||null,source_url:snapshot.source_url||null,repository_revision:snapshot.repository_revision||null,license:snapshot.license||null,_source:source,hash:snapshot.hash||details.hash,tags:snapshot.tags||details.tags||[],...details,maintenance_replay:true});
+ }
+ state.maintenance_cursor=(start+selected.length)%entries.length;
+ return selected;
 }
 function summarizeSkillMetrics(events){
  const bySkill=new Map();
