@@ -279,7 +279,7 @@ async function useLearnedSkills(findings,registry){
   try{
    delete require.cache[require.resolve(modulePath)];
    const input=id==='research_continual_learning'
-    ?{records:findings.map(item=>({text:[item.repo,item.file,(item.tags||[]).join(' '),(item.functions||[]).map(fn=>fn.name).join(' ')].join(' ')}))}
+    ?{records:findings.map(item=>({repo:item.repo,file:item.file,provider:item.provider||'github',tags:item.tags||[],text:[item.repo,item.file,(item.tags||[]).join(' '),(item.functions||[]).map(fn=>fn.name).join(' '),(item.classes||[]).map(cls=>cls.name).join(' '),(item.headings||[]).map(heading=>heading.title).join(' '),(item.topLevelKeys||[]).join(' '),(item.keys||[]).map(key=>key.name).join(' '),String(item._source||'').slice(0,12000)].join(' ')}))}
     :{sources:registry.sources||[],query:findings[0]?.repo||''};
    const result=require(modulePath).run(input),event={at:new Date().toISOString(),repo:findings[0]?.repo||'learning-batch',file:null,skill:id,success:!!result?.success,duration_ms:Date.now()-started,summary:id==='research_continual_learning'?'records='+String(result?.result?.records||0)+', concepts='+(result?.result?.concepts||[]).length:'indexed='+String(result?.result?.indexedSources||0)+', matched='+String(result?.result?.matched||0),error:result?.error||null};
    usage.push(event);await fs.appendFile(USAGE_LOG,JSON.stringify(event)+'\n');skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result=event.success?'success':'failed';log('SKILL-USE',id+' | '+event.summary);
