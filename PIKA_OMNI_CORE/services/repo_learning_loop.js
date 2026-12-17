@@ -126,7 +126,7 @@ function inspectStructuredSource(file,source){
   for(let i=0;i<lines.length;i++){
    const line=lines[i],heading=line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
    if(heading)headings.push({level:heading[1].length,title:heading[2].slice(0,180),line:i+1});
-   for(const match of line.matchAll(/!?[[]([^\]]{1,100})[]]\((https?:\/\/[^)\s]+)\)/g))links.push({label:match[1],url:match[2]});
+   for(const match of line.matchAll(/!?\[([^\]]{1,100})\]\((https?:\/\/[^)\s]+)\)/g))links.push({label:match[1],url:match[2]});
    const trimmed=line.trimStart();
    if(trimmed.startsWith(String.fromCharCode(96).repeat(3))||trimmed.startsWith('~~~')){
     if(!inFence){inFence=true;blockStart=i+1;}
