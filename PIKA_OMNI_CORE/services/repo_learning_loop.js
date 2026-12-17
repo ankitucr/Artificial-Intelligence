@@ -420,7 +420,7 @@ if(shouldDiscover&&discoveryDue){
  }
 }else if(queue.length>=3&&hasRunnableQueuedRepositories)log('DISCOVERY','Queue has '+queue.length+' runnable repositories; discovery deferred until queue falls below 3.');
 else log('DISCOVERY-PAUSE','Multi-provider discovery interval '+PROVIDER_DISCOVERY_MINUTES+'m has not elapsed or all configured providers are cooling down; saved queue work remains available.');
-let registry=await readRegistry();const precompiled=await compileSkillModules(registry);report.skill_modules=precompiled.total_count||precompiled.count;const synthesizer=require('./skill_synthesizer');const bootstrapSynthesis=await synthesizer.synthesizeSkills([],registry);report.skills_updated+=bootstrapSynthesis.updated.length;if(bootstrapSynthesis.updated.length){await fs.writeJson(REGISTRY,registry,{spaces:2});log('SKILLS-UPGRADED','Updated '+bootstrapSynthesis.updated.length+' existing synthesized skill module(s) before repository processing.');}if(precompiled.count)log('SKILLS-READY','Loaded '+(precompiled.total_count||precompiled.count)+' deterministic local skill modules ('+precompiled.count+' reviewed base).');let processedRepositories=0,attemptedRepositories=0;
+let registry=await readRegistry();const precompiled=await compileSkillModules(registry);report.skill_modules=precompiled.total_count||precompiled.count;const synthesizer=require('./skill_synthesizer');const bootstrapSynthesis=await synthesizer.synthesizeSkills([],registry);report.skills_updated+=bootstrapSynthesis.updated.length;if(bootstrapSynthesis.updated.length){await fs.writeJson(REGISTRY,registry,{spaces:2});log('SKILLS-UPGRADED','Updated '+bootstrapSynthesis.updated.length+' existing synthesized skill module(s) before repository processing.');}if(precompiled.count)log('SKILLS-READY','Loaded '+(precompiled.total_count||precompiled.count)+' deterministic local skill modules ('+precompiled.count+' reviewed base).');let processedRepositories=0,attemptedRepositories=0;const cycleFindings=[];
 while(processedRepositories<MAX_REPOS&&attemptedRepositories<MAX_REPOS&&queue.length){
  const repoIndex=queue.findIndex(item=>providerIsAvailable(item,state));
  if(repoIndex<0){
@@ -435,6 +435,7 @@ while(processedRepositories<MAX_REPOS&&attemptedRepositories<MAX_REPOS&&queue.le
  log('QUEUE','Processing '+provider+':'+repo.full_name+' | remaining queue='+queue.length);
  try{
   const findings=await studyRepository(repo,report);
+  cycleFindings.push(...findings);
   clearProviderCooldown(state,provider);
   accountRepositoryResult(report,findings);
   registry=compileSkills(findings,registry);
@@ -474,11 +475,12 @@ while(processedRepositories<MAX_REPOS&&attemptedRepositories<MAX_REPOS&&queue.le
  }
 }
 
-if(report.files===0){
- const maintenanceFindings=await loadMaintenanceFindings(state);
+{
+ const currentHashes=new Set(cycleFindings.map(item=>item.hash).filter(Boolean));
+ const maintenanceFindings=await loadMaintenanceFindings(state,currentHashes);
  report.maintenance_files=maintenanceFindings.length;
  if(maintenanceFindings.length){
-  log('SKILL-MAINTENANCE','No new source files; replaying '+maintenanceFindings.length+' previously indexed source snapshots through the skill pipeline. Cursor='+state.maintenance_cursor);
+  log('SKILL-MAINTENANCE','Replaying '+maintenanceFindings.length+' older source snapshots through applicable skills; new files excluded='+cycleFindings.length+' | cursor='+state.maintenance_cursor);
   const maintenanceBase=await useLearnedSkills(maintenanceFindings,registry);
   const maintenanceGenerated=await synthesizer.useSynthesizedSkills(maintenanceFindings,registry);
   const maintenanceUsage=maintenanceBase.concat(maintenanceGenerated);
@@ -492,7 +494,7 @@ if(report.files===0){
   log('SKILL-MAINTENANCE','Replay complete | snapshots='+maintenanceFindings.length+' | runs='+maintenanceUsage.length+' | success='+(maintenanceUsage.filter(item=>item.success!==false).length)+' | failures='+maintenanceUsage.filter(item=>item.success===false).length);
  }else{
   report.maintenance_files=0;report.maintenance_skill_runs=0;
-  log('SKILL-MAINTENANCE','No new repository files and no saved source snapshots. Skills remain registered; waiting for source evidence.');
+  log('SKILL-MAINTENANCE','No eligible older source snapshots for this cycle; new files='+cycleFindings.length);
  }
 }
 
