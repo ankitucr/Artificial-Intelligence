@@ -14,8 +14,8 @@ function chooseProviderTerm(provider,state={}){
  const index=Math.max(0,Number(cursors[provider])||0)%terms.length;
  return{query:terms[index],nextCursor:(index+1)%terms.length,index,total:terms.length};
 }
-const CODE_EXTENSIONS=/\.(?:js|cjs|mjs|py)$/i;
-const INTERESTING_PATH=/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory|plan|search|train|model|research|orchestrat|workflow|pipeline|engine|router)|(?:^|\/)(?:app|main|index|server|core|worker|planner|trainer)\.(?:js|cjs|mjs|py)$/i;
+const CODE_EXTENSIONS=/\.(?:js|cjs|mjs|py|md|json|toml|ya?ml)$/i;
+const INTERESTING_PATH=/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory|plan|search|train|model|research|orchestrat|workflow|pipeline|engine|router|autom|graph|tool|prompt|reason|cognit|api|route|service|task|planner|executor|scheduler|config|main|index|server|core|worker|trainer|client|util|readme|model[-_]?card|package|pyproject|requirements|manifest)/i;
 const DENIED_PATH=/(?:^|\/)(?:\.git|node_modules|vendor|dist|build|coverage)(?:\/|$)|\.env|secret|token|credential|private|key\.pem|id_rsa/i;
 
 function parseList(value,fallback=PROVIDERS){
@@ -117,6 +117,21 @@ function sourceRequest(repo,filePath){
  }
  throw new Error('Unsupported repository provider: '+provider);
 }
+function rankRelevantFiles(items){
+ const score=item=>{
+  const p=String(item.path||'').toLowerCase(),base=p.split('/').pop(),ext=(base.match(/\.[^.]+$/)||[''])[0];
+  let value=0;
+  if(/agent|skill|learn|train|model|orchestrat|workflow|engine|router|planner|executor|memory|evol|mutat/.test(p))value+=40;
+  if(/api|route|test|spec|parser|ast|search|security|auth|config/.test(p))value+=25;
+  if(/^(readme|model[-_]?card)\.md$/.test(base))value+=24;
+  if(/^(package|pyproject|requirements|model_index|config|dataset_info|manifest)\.(json|toml|ya?ml|txt)$/.test(base))value+=22;
+  if(['.js','.cjs','.mjs','.py'].includes(ext))value+=14;
+  else if(['.md','.json','.toml','.yaml','.yml'].includes(ext))value+=8;
+  value-=Math.min(10,String(item.path||'').split('/').length);
+  return value;
+ };
+ return(items||[]).slice().sort((a,b)=>score(b)-score(a)||String(a.path).localeCompare(String(b.path)));
+}
 function providerForUrl(url){
  const host=new URL(url).hostname.toLowerCase();
  if(host==='api.github.com'||host.endsWith('.githubusercontent.com')||host==='github.com')return'github';
@@ -128,4 +143,4 @@ function providerForUrl(url){
 function filterCandidatePaths(items,limit=6){
  return normalizeTreeItems({provider:'github'}, {tree:items}).slice(0,Math.max(1,Number(limit)||6));
 }
-module.exports={PROVIDERS,HF_TYPES,PROVIDER_TERMS,chooseProviderTerm,parseList,pathEncode,normalizeRepository,searchRequest,extractSearchItems,discoverPublicRepositories,repositoryTreeUrl,normalizeTreeItems,sourceRequest,providerForUrl,filterCandidatePaths};
+module.exports={PROVIDERS,HF_TYPES,PROVIDER_TERMS,chooseProviderTerm,parseList,pathEncode,normalizeRepository,searchRequest,extractSearchItems,discoverPublicRepositories,repositoryTreeUrl,normalizeTreeItems,rankRelevantFiles,sourceRequest,providerForUrl,filterCandidatePaths};
