@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('fs-extra');
 const path=require('path');
 const {tokens,similarity}=require('../core/offline_cognition');
-const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf,useLearnedSkills,recordSkillOutcomes,summarizeSkillMetrics,formatLearningLog,learningLogColor,applyProviderCooldown,clearProviderCooldown}=require('../services/repo_learning_loop');
+const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf,useLearnedSkills,loadMaintenanceFindings,nextSchedulerDelay,recordSkillOutcomes,summarizeSkillMetrics,formatLearningLog,learningLogColor,applyProviderCooldown,clearProviderCooldown}=require('../services/repo_learning_loop');
 const {compileSkillModules}=require('../services/skill_compiler');
 const publicSources=require('../services/public_code_sources');
 const {synthesizeSkills,useSynthesizedSkills,RECIPES}=require('../services/skill_synthesizer');
@@ -97,6 +97,43 @@ test('skill failures are visible in cycle-level reporting',()=>{
  assert.equal(report.validation_issues.length,1);
  assert.equal(report.validation_issues[0].file,'src/broken.mjs');
 });
+test('discovery rotates broad public-provider terms instead of exact long phrases',()=>{
+ const gitlab0=publicSources.searchRequest('gitlab','self improving software',{provider_topic_cursors:{gitlab:0}});
+ const gitlab1=publicSources.searchRequest('gitlab','self improving software',{provider_topic_cursors:{gitlab:1}});
+ const hf=publicSources.searchRequest('huggingface','static analysis javascript',{provider_topic_cursors:{huggingface:0},hf_type_cursor:0});
+ assert.equal(new URL(gitlab0.url).searchParams.get('search'),'agent');
+ assert.equal(gitlab0.nextProviderTopicCursor,1);
+ assert.notEqual(new URL(gitlab1.url).searchParams.get('search'),'self improving software');
+ assert.equal(new URL(hf.url).searchParams.get('search'),'agent');
+ assert.equal(hf.repoType,'models');
+});
+
+test('idle scheduler wakes at discovery cadence and pending queue polls faster',()=>{
+ assert.equal(nextSchedulerDelay(0,900000,300000),300000);
+ assert.equal(nextSchedulerDelay(4,900000,300000),30000);
+});
+
+test('maintenance replay rotates through stored public source snapshots',async()=>{
+ const file=path.join(__dirname,'../data/source_snapshots.json');
+ const existed=await fs.pathExists(file);
+ const previous=existed?await fs.readJson(file):null;
+ try{
+  await fs.writeJson(file,{items:{
+   'github:org/repo/src/a.py':{repo:'github:org/repo',file:'src/a.py',provider:'github',hash:'a',source:'def load():\n    return 1\nclass Worker:\n    pass',tags:['continual-learning']},
+   'gitlab:group/project/src/b.js':{repo:'gitlab:group/project',file:'src/b.js',provider:'gitlab',hash:'b',source:'function run(){ return 1; }',tags:['ast-analysis']}
+  }});
+  const state={maintenance_cursor:0};
+  const first=await loadMaintenanceFindings(state);
+  assert.equal(first.length,2);
+  assert.ok(first.some(item=>item.repo==='github:org/repo'&&item.file==='src/a.py'));
+  assert.ok(first.some(item=>item.repo==='gitlab:group/project'&&item.file==='src/b.js'));
+  assert.equal(state.maintenance_cursor,0);
+ }finally{
+  if(existed)await fs.writeJson(file,previous);
+  else await fs.remove(file);
+ }
+});
+
 test('provider rate limits back off independently and can recover',()=>{
  const state={provider_cooldowns:{},provider_backoff_attempts:{}};
  const gh1=applyProviderCooldown(state,'github',0);
