@@ -194,8 +194,9 @@ async function useSynthesizedSkills(findings,registry){
  const events=[];
  for(const skill of (registry.skills||[]).filter(s=>s.created_by==='pika-autonomous-skill-synthesizer')){
   const recipe=RECIPES[skill.id]; if(!recipe) continue;
-  const matches=findings.filter(recipe.matches);
+  const matches=findings.filter(finding=>String(finding._source||'').trim()&&recipe.matches(finding));
   for(const finding of matches){
+   if(!String(finding._source||'').trim())continue;
    try{
     const file=path.join(GENERATED,skill.id+'.js');
     delete require.cache[require.resolve(file)];
