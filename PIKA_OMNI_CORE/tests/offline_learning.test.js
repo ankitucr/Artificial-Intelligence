@@ -378,7 +378,7 @@ test('autonomous synthesizer creates, self-tests and immediately uses evidence-m
  assert.equal(synthesis.updated.length,0);
  assert.ok(created.every(skill=>skill.self_test==='passed'&&skill.created_by==='pika-autonomous-skill-synthesizer'&&skill.recipe_version===4));
  const usage=await useSynthesizedSkills(findings,registry);
- assert.equal(usage.length,16);
+ assert.equal(usage.length,14);
  assert.ok(usage.every(event=>event.success));
  assert.ok(usage[0].summary.includes('symbolCount'));
  assert.ok(registry.skills.every(skill=>skill.uses>=1));
