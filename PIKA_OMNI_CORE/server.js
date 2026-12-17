@@ -681,11 +681,12 @@ app.get('/api/learning-dashboard', async (req, res) => {
 // ── LEARNING OBSERVER: sources, skills, outcomes and measurable progress ──
 app.get('/api/learning-observer', async (req, res) => {
     try {
-        const [state, queue, registry, usage, patterns, snapshots] = await Promise.all([
+        const [state, queue, registry, usage, health, patterns, snapshots] = await Promise.all([
             fs.readJson(path.join(DATA_DIR, 'repo_learning_state.json')).catch(() => ({})),
             fs.readJson(path.join(DATA_DIR, 'repo_learning_queue.json')).catch(() => ({ pending: [] })),
             fs.readJson(path.join(DATA_DIR, 'skills_registry.json')).catch(() => ({ skills: [], sources: [] })),
             readJsonlTail(path.join(DATA_DIR, 'skill_usage.jsonl'), 300),
+            readJsonlTail(path.join(DATA_DIR, 'skill_health.jsonl'), 100),
             fs.readJson(path.join(DATA_DIR, 'learned_patterns.json')).catch(() => ({ items: [] })),
             fs.readJson(path.join(DATA_DIR, 'source_snapshots.json')).catch(() => ({ items: {} }))
         ]);
@@ -744,7 +745,8 @@ app.get('/api/learning-observer', async (req, res) => {
                 file: source.file, url: source.url, license: source.license || null,
                 hash: source.hash, studiedAt: source.studied_at || null
             })),
-            recentSkillUsage: usage.slice(0, 50)
+            recentSkillUsage: usage.slice(0, 50),
+            recentSkillHealth: health.slice(0, 50)
         });
     } catch (error) {
         res.status(500).json({ error: error.message });
