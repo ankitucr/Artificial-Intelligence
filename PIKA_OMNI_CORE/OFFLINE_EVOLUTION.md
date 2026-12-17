@@ -10,7 +10,7 @@
 1. Rotate public repository discovery across GitHub, GitLab, Hugging Face Hub and Codeberg/Forgejo. Hugging Face discovery rotates model, Space and dataset repositories. Configure providers with `PIKA_PUBLIC_CODE_SOURCES`.
 2. Rotate across eight engineering topics and keep all discovered repositories in `data/repo_learning_queue.json`, including provider, repository type, revision, source URL and license metadata where available.
 3. Process a small batch (default two repositories) per cycle; checkpoint after every successful repository. Queue identity is provider-qualified so two hosts can contain the same namespace/repository name without colliding.
-4. Inspect a bounded number of source files (default six per repository) using Acorn for JavaScript and a non-executing indentation-aware structure scanner for Python. Python scanning reports functions, classes and imports; it does not claim full Python syntax validation. Empty files and files larger than 180 KB are skipped with explicit log events.
+4. Inspect a bounded number of source files (default six per repository) using Acorn for JavaScript, a non-executing indentation-aware structure scanner for Python, a Markdown structure scanner for README/model cards, a JSON key-only parser for manifests, and key-name extraction for TOML/YAML configuration. No manifest values or secret values are emitted. Python scanning reports functions, classes and imports; it does not claim full Python syntax validation. Empty files and files larger than 180 KB are skipped with explicit log events.
 5. Save source references, provider, license where available, hashes, tags and function metadata to `data/skills_registry.json`. Public source code is treated as untrusted evidence and is never executed.
 6. Each provider has an independent persisted cooldown with exponential backoff. A GitHub 403/429 does not block GitLab, Hugging Face or Codeberg; a limited provider's queued repositories remain saved while available providers continue. Public APIs can still impose their own quotas, so the system backs off rather than bypassing them.
 7. With no GitHub token, pending queue work is polled every 30 seconds. Public-provider discovery runs every five minutes by default, subject to queue depth and per-provider cooldown. When the repository queue is empty, the scheduler wakes at the discovery cadence (the earlier 15-minute idle sleep has been removed). `PIKA_LEARNING_INTERVAL_MINUTES` remains an upper bound for the idle scheduler wait. This is continuous resumable work, not an unbounded tight loop.
@@ -38,7 +38,7 @@
 - The colour legend is printed when the scheduler starts. `NO_COLOR=1` disables ANSI colours.
 - `data/repo_learning.log` remains plain text without ANSI escape codes so it can be searched, parsed and tailed safely.
 - Skill failures, invalid source files, empty source files and oversized files are separate outcomes so skipped or rejected input does not inflate skill failure rates.
-- Each completed cycle includes `skill_metrics` grouped by skill: run count, successful executions, failed executions, invalid source count, average duration in milliseconds and execution success rate.
+- Each completed cycle includes `skill_metrics` grouped by skill: run count, successful executions, failed executions, invalid source count, average duration in milliseconds and execution success rate. Every cycle also runs a separate sequential capability health check for every compiled registered skill and records it in `data/skill_health.jsonl`.
 - The terminal prints a separate `[SKILL-METRICS]` line for each skill and `[SKILL-HEALTH]` for the sequential self-test of every compiled registered skill. `[CYCLE-DONE]` reports overall files, skills, creations, failures, validation issues, health results, queue size and duration.
 - Invalid source detected by the validator is counted separately from a skill execution failure: a validator can run successfully and correctly report invalid source.
 
@@ -97,7 +97,7 @@ The background scheduler runs a complete loop rather than only indexing reposito
 
 ### Observability endpoints
 - `GET /api/learning-dashboard`: one view of loop state, queue, skill counters, recent uses and learned patterns.
-- `GET /api/learning-observer`: detailed observer showing repository/provider totals, saved snapshots, per-skill source examples, real executions, separate health-check results, top concepts and latest cycle report.
+- `GET /api/learning-observer`: detailed observer showing repository/provider totals, saved snapshots, per-skill source examples, real executions, separate health-check results, top concepts and latest cycle report. Use this endpoint to distinguish real source usage from fixture-based health checks.
 - `GET /api/learning-logs?limit=60`: chronological console-style learning log lines, newest first.
 - `GET /api/skills`: each skill's capability, compiled state, learned examples and execution count.
 - `GET /api/skill-usage?limit=60`: per-run execution records and source references.
