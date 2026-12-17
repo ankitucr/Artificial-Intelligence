@@ -15,7 +15,7 @@ const FIXTURES={
  research_python_structure:{file:'health.py',source:'import os\ndef load():\n    return os.getcwd()\nclass Worker:\n    pass'},
  research_python_api_surface:{file:'health.py',source:'import os\ndef load():\n    return os.getcwd()\nclass Worker:\n    pass'},
  research_js_async_flow:{file:'health.mjs',source:'import {readFile} from "node:fs/promises"; await readFile("x"); export async function load(){ await Promise.resolve(1); }'},
- research_test_surface:{file:'health.test.js',source:'const test=require("node:test"); test("works",()=>{ assert.ok(true); });'},
+ research_test_surface:{file:'health.test.js',source:'const test=require("node:test"); test("works",()=>{ assert(true); });'},
  research_api_contract:{file:'routes.js',source:"const router=require('express').Router(); router.get('/health',handler);"},
  research_security_surface:{file:'unsafe.py',source:'import subprocess\nsubprocess.run(command, shell=True)\nvalue = eval(user_input)'},
  research_dependency_surface:{file:'imports.py',source:'import os\nfrom pathlib import Path\nimport requests'},
