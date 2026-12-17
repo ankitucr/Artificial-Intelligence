@@ -13,7 +13,7 @@
 4. Inspect a bounded number of source files (default six per repository) using Acorn for JavaScript and a non-executing indentation-aware structure scanner for Python. Python scanning reports functions, classes and imports; it does not claim full Python syntax validation. Empty files and files larger than 180 KB are skipped with explicit log events.
 5. Save source references, provider, license where available, hashes, tags and function metadata to `data/skills_registry.json`. Public source code is treated as untrusted evidence and is never executed.
 6. Each provider has an independent persisted cooldown with exponential backoff. A GitHub 403/429 does not block GitLab, Hugging Face or Codeberg; a limited provider's queued repositories remain saved while available providers continue. Public APIs can still impose their own quotas, so the system backs off rather than bypassing them.
-7. With no GitHub token, pending queue work is polled every 30 seconds. Public-provider discovery runs every five minutes by default, subject to queue depth and cooldown. The server also uses `PIKA_LEARNING_INTERVAL_MINUTES` for idle waits. This is continuous resumable work, not an unbounded tight loop.
+7. With no GitHub token, pending queue work is polled every 30 seconds. Public-provider discovery runs every five minutes by default, subject to queue depth and per-provider cooldown. When the repository queue is empty, the scheduler wakes at the discovery cadence (the earlier 15-minute idle sleep has been removed). `PIKA_LEARNING_INTERVAL_MINUTES` remains an upper bound for the idle scheduler wait. This is continuous resumable work, not an unbounded tight loop.
 
 ## Skill generation and execution
 - `services/skill_compiler.js` writes reviewed deterministic skill templates into `data/generated_skills/`.
@@ -28,7 +28,7 @@
 - `services/skill_synthesizer.js` detects capability gaps from the current repository batch and proposes task-specific skills from a small reviewed recipe catalogue.
 - Each candidate is written to a temporary module, loaded and run against a fixed self-test fixture. A candidate that fails is rejected and is not registered.
 - Passing skills are registered with `created_by=pika-autonomous-skill-synthesizer`, source evidence (repository, file and hash), version and self-test status; PIKA then runs the new skill against the matching source in the same cycle.
-- Initial synthesis recipes: Python API surface mapping, JavaScript async-flow mapping and test-surface mapping. The catalogue can be extended with more reviewed primitives.
+- Synthesis recipes currently cover Python API surface mapping, JavaScript async-flow mapping, test-surface mapping, API route mapping, static security-surface signals, import/dependency mapping and environment-configuration access mapping. Each has a capability-specific self-test before registration.
 - This is genuine autonomous candidate selection, module generation, self-testing, registration and immediate use, but it is not unrestricted invention of arbitrary algorithms. Repository code remains untrusted input and is never copied into or executed as a skill.
 - New terminal events: `[SKILL-SYNTH] CREATED/REJECTED`. Cycle reports include `skills_created`.
 
@@ -39,7 +39,7 @@
 - `data/repo_learning.log` remains plain text without ANSI escape codes so it can be searched, parsed and tailed safely.
 - Skill failures, invalid source files, empty source files and oversized files are separate outcomes so skipped or rejected input does not inflate skill failure rates.
 - Each completed cycle includes `skill_metrics` grouped by skill: run count, successful executions, failed executions, invalid source count, average duration in milliseconds and execution success rate.
-- The terminal prints a separate `[SKILL-METRICS]` line for each skill, while `[CYCLE-DONE]` reports overall files, skills, creations, failures, validation issues, queue size and duration.
+- The terminal prints a separate `[SKILL-METRICS]` line for each skill and `[SKILL-HEALTH]` for the sequential self-test of every compiled registered skill. `[CYCLE-DONE]` reports overall files, skills, creations, failures, validation issues, health results, queue size and duration.
 - Invalid source detected by the validator is counted separately from a skill execution failure: a validator can run successfully and correctly report invalid source.
 
 ## Public source providers and quotas
@@ -49,7 +49,7 @@
 - Codeberg/Forgejo: public repository search, Git trees and raw file endpoints. The adapter uses the Forgejo-compatible public API.
 - The provider list is configurable with `PIKA_PUBLIC_CODE_SOURCES=github,gitlab,huggingface,codeberg`. `PIKA_PROVIDER_DISCOVERY_MINUTES=5` controls the discovery cadence; minimum is three minutes.
 - Public APIs are not unlimited. When one responds with 403/429 rate limiting, PIKA stores that provider's cooldown and exponential backoff (up to one hour), retains queued repositories and continues with other providers. If every configured provider is limited, it waits and resumes later. PIKA does not use rotating proxies or try to evade provider limits.
-- This offline learning pipeline does not consume LLM prompt tokens. Optional provider credentials affect only the provider that owns them; the current public adapters work without Hugging Face or GitLab credentials.
+- This offline learning pipeline does not consume LLM prompt tokens. Optional provider credentials affect only the provider that owns them; the current public adapters work without Hugging Face or GitLab credentials. Provider searches use provider-specific short terms and rotate their own search cursors.
 
 ## Evolution safety
 - Learning, queue updates, skill compilation and skill execution require no owner approval.
@@ -90,18 +90,19 @@ The background scheduler runs a complete loop rather than only indexing reposito
 1. Search configured public code providers on a separate provider-discovery cadence: GitHub, GitLab, Hugging Face (models/Spaces/datasets) and Codeberg/Forgejo.
 2. Process the persistent cross-provider repository queue in small batches and inspect relevant JavaScript/Python source as data. Per-provider rate-limit cooldowns never discard queued work.
 3. Update skill examples and learned source-pattern records with repository, file, source hash and tags.
-4. Compile the reviewed local skill templates.
-5. Execute the matching local skill against the inspected source (JavaScript: AST, syntax validation and static performance; Python: function/class/import structure). Also run continual-learning concept extraction and repository-research against the growing local index for each studied batch. When a previously indexed source file changes, run code-evolution comparison against its bounded local snapshot.
+4. Compile the reviewed local skill templates and create new evidence-matched modules from reviewed recipes.
+5. Execute every matching skill sequentially against the inspected source (JavaScript: AST, syntax validation and static performance; Python: function/class/import structure). Also run continual-learning concept extraction and repository-research against the growing local index for each studied batch. When a previously indexed source file changes, run code-evolution comparison against its bounded local snapshot.
 6. Append each execution result, duration, source repository and file to `data/skill_usage.jsonl`; append compact learned pattern records to `data/learned_patterns.json`; retain up to 100 bounded source snapshots in `data/source_snapshots.json` for revision comparisons.
 7. Continue processing pending queue work. With no GitHub token, the queue poll is deliberately slower (120 seconds) to respect unauthenticated API limits; with a token it polls every 10 seconds. When idle, it waits for the configured interval.
 
 ### Observability endpoints
 - `GET /api/learning-dashboard`: one view of loop state, queue, skill counters, recent uses and learned patterns.
+- `GET /api/learning-observer`: detailed observer showing repository/provider totals, saved snapshots, per-skill source examples, real executions, separate health-check results, top concepts and latest cycle report.
 - `GET /api/learning-logs?limit=60`: chronological console-style learning log lines, newest first.
 - `GET /api/skills`: each skill's capability, compiled state, learned examples and execution count.
 - `GET /api/skill-usage?limit=60`: per-run execution records and source references.
 
-Terminal logs include `[SOURCE-SEARCH]`, `[SOURCE-COOLDOWN]`, `[REPO]`, `[FILE]`, `[FILE-SKIP]`, `[SKILL-USE]`, `[SKILL-FAILURE]`, `[SKILL-METRICS]`, `[CHECKPOINT]` and `[LOOP-NEXT]` events. Provider and license attribution are retained with source evidence.
+Terminal logs include `[SOURCE-SEARCH]`, `[SOURCE-COOLDOWN]`, `[REPO]`, `[FILE]`, `[FILE-SKIP]`, `[SKILL-USE]`, `[SKILL-SYNTH]`, `[SKILL-MAINTENANCE]`, `[SKILL-HEALTH]`, `[SKILL-METRICS]`, `[CHECKPOINT]` and `[LOOP-NEXT]` events. Discovery uses short provider-specific search terms so broad multi-word phrases do not leave GitLab/Hugging Face queries empty. Provider and license attribution are retained with source evidence.
 
 Safety boundary: source fetched from public repositories is never executed. It is parsed as data; only PIKA's reviewed local templates execute. The Python structural scanner is not a full Python parser or syntax validator. Skill runs are deterministic inspections, not proof that third-party code is correct or safe.
 
