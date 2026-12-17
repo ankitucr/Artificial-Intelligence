@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('fs-extra');
 const path=require('path');
 const {tokens,similarity}=require('../core/offline_cognition');
-const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates,revisionOf,useLearnedSkills,loadMaintenanceFindings,nextSchedulerDelay,recordSkillOutcomes,summarizeSkillMetrics,formatLearningLog,learningLogColor,applyProviderCooldown,clearProviderCooldown}=require('../services/repo_learning_loop');
+const {inspectSource,inspectPythonSource,inspectStructuredSource,accountRepositoryResult,mergeCandidates,revisionOf,useLearnedSkills,loadMaintenanceFindings,nextSchedulerDelay,recordSkillOutcomes,summarizeSkillMetrics,formatLearningLog,learningLogColor,applyProviderCooldown,clearProviderCooldown}=require('../services/repo_learning_loop');
 const {compileSkillModules}=require('../services/skill_compiler');
 const publicSources=require('../services/public_code_sources');
 const {synthesizeSkills,useSynthesizedSkills,RECIPES}=require('../services/skill_synthesizer');
@@ -133,6 +133,36 @@ test('maintenance replay rotates through stored public source snapshots',async()
   if(existed)await fs.writeJson(file,previous);
   else await fs.remove(file);
  }
+});
+
+test('Markdown and structured manifests are inspected as metadata without exposing values',()=>{
+ const markdown=inspectStructuredSource('README.md',['# PIKA','','## Install','See [guide](https://example.invalid/guide).','','~~~js','run();','~~~'].join('\n'));
+ assert.equal(markdown.parser,'markdown-structure-v1');
+ assert.equal(markdown.headings.length,2);
+ assert.equal(markdown.links.length,1);
+ assert.equal(markdown.codeBlocks.length,1);
+ const manifest=inspectStructuredSource('package.json','{"name":"pika","dependencies":{"express":"1"},"scripts":{"test":"node --test"}}');
+ assert.equal(manifest.parser,'json-structure-v1');
+ assert.equal(manifest.parseable,true);
+ assert.ok(manifest.topLevelKeys.includes('dependencies'));
+ assert.equal(Object.prototype.hasOwnProperty.call(manifest,'dependencies'),false);
+ const config=inspectStructuredSource('config.yaml',['mode: offline','workers: 4','secret: hidden'].join('\n'));
+ assert.equal(config.parser,'config-key-indexer-v1');
+ assert.ok(config.keys.some(item=>item.name==='workers'));
+ assert.ok(!Object.values(config).includes('hidden'));
+});
+
+test('source tree ranking retains code docs and structured manifests',()=>{
+ const items=publicSources.normalizeTreeItems({provider:'github'},{tree:[
+  {type:'blob',path:'README.md',size:1200},
+  {type:'blob',path:'package.json',size:500},
+  {type:'blob',path:'src/agent.py',size:900},
+  {type:'blob',path:'docs/unrelated.png',size:200}
+ ]});
+ assert.deepEqual(items.map(item=>item.path).sort(),['README.md','package.json','src/agent.py'].sort());
+ const ranked=publicSources.rankRelevantFiles(items);
+ assert.ok(ranked.some(item=>item.path==='src/agent.py'));
+ assert.ok(ranked.some(item=>item.path==='README.md'));
 });
 
 test('provider rate limits back off independently and can recover',()=>{
@@ -318,6 +348,18 @@ test('learning cycle runs local skills against studied JS and Python source',asy
  assert.ok(events.some(event=>event.skill==='research_repository_research'));
  const registry=await fs.readJson(path.join(__dirname,'../data/skills_registry.json'));
  assert.ok(registry.skills.find(skill=>skill.id==='research_ast_analysis').uses>=1);
+});
+
+test('synthesized skills ignore whitespace-only source files',async()=>{
+ const registry={skills:[],sources:[]};
+ const findings=[
+  {repo:'example/empty',file:'src/empty.py',hash:'empty',_source:' \n\t'},
+  {repo:'example/python',file:'src/api.py',hash:'valid',_source:'def load():\n return 1\nclass Worker:\n pass',functions:[{name:'load'}],classes:[{name:'Worker'}]}
+ ];
+ const synthesis=await synthesizeSkills(findings,registry);
+ assert.ok(synthesis.created.some(skill=>skill.id==='research_python_api_surface'));
+ const usage=await useSynthesizedSkills(findings,registry);
+ assert.ok(usage.every(event=>event.file!=='src/empty.py'));
 });
 
 test('autonomous synthesizer creates, self-tests and immediately uses evidence-matched skills',async()=>{
