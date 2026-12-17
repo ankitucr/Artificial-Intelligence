@@ -146,7 +146,7 @@ async function synthesizeSkills(findings,registry){
    ?{file:'fixture.py',source:'import os\ndef load_data():\n    return os.getcwd()\nclass Worker:\n    pass'}
    :id==='research_js_async_flow'
     ?{file:'fixture.mjs',source:'import { promisify } from "node:util";\nawait Promise.resolve();\nexport async function load(){ await Promise.resolve(1); }'}
-    :id==='research_documentation_surface'?{file:'README.md',source:['# PIKA Agent','','## Usage','See [guide](https://example.invalid/guide).','','~~~js','run();','~~~'].join('\\n')}
+    :id==='research_documentation_surface'?{file:'README.md',source:['# PIKA Agent','','## Usage','See [guide](https://example.invalid/guide).','','~~~js','run();','~~~'].join('\n')}
     :id==='research_manifest_surface'?{file:'package.json',source:'{"name":"fixture","dependencies":{"acorn":"1"},"scripts":{"test":"node --test"}}'}
      :{file:'fixture.test.js',source:'const test = require("node:test"); test("works",()=>{ assert(true); });'};
   if(id==='research_api_contract')Object.assign(fixtureInput,{file:'routes.js',source:"const router=require('express').Router(); router.get('/health',handler);"});
