@@ -8,6 +8,7 @@ const {inspectSource,inspectPythonSource,accountRepositoryResult,mergeCandidates
 const {compileSkillModules}=require('../services/skill_compiler');
 const publicSources=require('../services/public_code_sources');
 const {synthesizeSkills,useSynthesizedSkills,RECIPES}=require('../services/skill_synthesizer');
+const {runSkillHealthSweep}=require('../services/skill_orchestrator');
 test('tokenizer normalizes Hinglish and code tokens',()=>{
  const got=tokens('PIKA code सीखो with Termux');
  assert.ok(got.includes('pika'));assert.ok(got.includes('code'));assert.ok(got.includes('termux'));
@@ -337,6 +338,25 @@ test('autonomous synthesizer creates, self-tests and immediately uses evidence-m
  assert.ok(usage.every(event=>event.success));
  assert.ok(usage[0].summary.includes('symbolCount'));
  assert.ok(registry.skills.every(skill=>skill.uses>=1));
+});
+
+test('health observer checks all seven base and seven generated skills sequentially',async()=>{
+ const compiler=require('../services/skill_compiler');
+ const registry=compiler.ensureBaseSkills({skills:[],sources:[]});
+ await compiler.compileSkillModules(registry);
+ const findings=[
+  {repo:'example/python',file:'src/api.py',url:'https://github.com/example/python/blob/main/src/api.py',hash:'py-health',functions:[{name:'load'},{name:'health'}],classes:[{name:'Worker'}],_source:"import os\nfrom flask import Flask\napp=Flask(__name__)\n@app.get('/health')\ndef health(): return os.getenv('APP_MODE')\nclass Worker: pass"},
+  {repo:'example/js',file:'src/async.mjs',url:'https://github.com/example/js/blob/main/src/async.mjs',hash:'js-health',_source:'import {readFile} from "node:fs/promises"; await readFile("x"); export async function load(){ await Promise.resolve(1); }'},
+  {repo:'example/tests',file:'tests/agent.test.js',url:'https://github.com/example/tests/blob/main/tests/agent.test.js',hash:'test-health',_source:'const test=require("node:test"); test("works",()=>{ assert(true); });'},
+  {repo:'example/security',file:'src/runner.py',url:'https://github.com/example/security/blob/main/src/runner.py',hash:'security-health',_source:'import subprocess\nsubprocess.run(command, shell=True)\nvalue = eval(user_input)'}
+ ];
+ await synthesizeSkills(findings,registry);
+ await compiler.compileSkillModules(registry);
+ const result=await runSkillHealthSweep(registry);
+ assert.equal(result.checked,14);
+ assert.equal(result.failed,0);
+ assert.equal(result.skipped,0);
+ assert.equal(result.passed,14);
 });
 
 test('existing synthesized skills upgrade their recipe without resetting learned usage',async()=>{
