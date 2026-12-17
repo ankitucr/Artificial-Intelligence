@@ -15,7 +15,7 @@ function chooseProviderTerm(provider,state={}){
  return{query:terms[index],nextCursor:(index+1)%terms.length,index,total:terms.length};
 }
 const CODE_EXTENSIONS=/\.(?:js|cjs|mjs|py|md|json|toml|ya?ml)$/i;
-const INTERESTING_PATH=/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory|plan|search|train|model|research|orchestrat|workflow|pipeline|engine|router|autom|graph|tool|prompt|reason|cognit|api|route|service|task|planner|executor|scheduler|config|main|index|server|core|worker|trainer|client|util|readme|model[-_]?card|package|pyproject|requirements|manifest)/i;
+const INTERESTING_PATH=/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory|plan|search|train|model|research|orchestrat|workflow|pipeline|engine|router|autom|graph|tool|prompt|reason|cognit|api|route|service|task|planner|executor|scheduler|config|app|main|index|server|core|worker|trainer|client|util|readme|model[-_]?card|package|pyproject|requirements|manifest)/i;
 const DENIED_PATH=/(?:^|\/)(?:\.git|node_modules|vendor|dist|build|coverage)(?:\/|$)|\.env|secret|token|credential|private|key\.pem|id_rsa/i;
 
 function parseList(value,fallback=PROVIDERS){
