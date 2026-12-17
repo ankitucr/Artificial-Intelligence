@@ -678,6 +678,79 @@ app.get('/api/learning-dashboard', async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
+// ── LEARNING OBSERVER: sources, skills, outcomes and measurable progress ──
+app.get('/api/learning-observer', async (req, res) => {
+    try {
+        const [state, queue, registry, usage, patterns, snapshots] = await Promise.all([
+            fs.readJson(path.join(DATA_DIR, 'repo_learning_state.json')).catch(() => ({})),
+            fs.readJson(path.join(DATA_DIR, 'repo_learning_queue.json')).catch(() => ({ pending: [] })),
+            fs.readJson(path.join(DATA_DIR, 'skills_registry.json')).catch(() => ({ skills: [], sources: [] })),
+            readJsonlTail(path.join(DATA_DIR, 'skill_usage.jsonl'), 300),
+            fs.readJson(path.join(DATA_DIR, 'learned_patterns.json')).catch(() => ({ items: [] })),
+            fs.readJson(path.join(DATA_DIR, 'source_snapshots.json')).catch(() => ({ items: {} }))
+        ]);
+        const bySkill = new Map();
+        for (const event of usage) {
+            const row = bySkill.get(event.skill) || { skill: event.skill, runs: 0, passed: 0, failed: 0, lastUsedAt: null };
+            row.runs++;
+            if (event.success === false) row.failed++; else row.passed++;
+            if (!row.lastUsedAt || String(event.at || '') > row.lastUsedAt) row.lastUsedAt = event.at || null;
+            bySkill.set(event.skill, row);
+        }
+        const sourceCounts = {};
+        for (const source of registry.sources || []) {
+            const provider = source.provider || 'github';
+            sourceCounts[provider] = (sourceCounts[provider] || 0) + 1;
+        }
+        const skillRows = (registry.skills || []).map(skill => {
+            const observed = bySkill.get(skill.id) || { runs: 0, passed: 0, failed: 0, lastUsedAt: null };
+            return {
+                id: skill.id, name: skill.name, capability: skill.capability || null,
+                origin: skill.created_by || 'unknown', version: skill.version || 1,
+                recipeVersion: skill.recipe_version || null,
+                examples: (skill.examples || []).length,
+                executions: skill.uses || 0,
+                observedRuns: observed.runs, observedPassed: observed.passed, observedFailed: observed.failed,
+                lastUsedAt: skill.last_used_at || observed.lastUsedAt,
+                lastResult: skill.last_result || null
+            };
+        });
+        const sourceItems = Object.values(snapshots.items || {});
+        const conceptCounts = new Map();
+        for (const item of (patterns.items || []).slice(-500)) {
+            const summary = String(item.summary || '');
+            const match = summary.match(/^([A-Za-z0-9_.-]+) frequency=(\d+)/);
+            if (match) conceptCounts.set(match[1], Math.max(conceptCounts.get(match[1]) || 0, Number(match[2])));
+        }
+        res.json({
+            mode: 'model-free',
+            observedAt: new Date().toISOString(),
+            loop: getLearningStatus(),
+            cycle: state.cycle || 0,
+            queue: { pending: (queue.pending || []).length, next: (queue.pending || []).slice(0, 10).map(item => ({ provider: item.provider || 'github', repository: item.full_name, revision: item.source_revision || item.revision })) },
+            progress: state.last_report || null,
+            totals: {
+                indexedSources: (registry.sources || []).length,
+                savedSourceSnapshots: sourceItems.length,
+                learnedPatternRecords: (patterns.items || []).length,
+                registeredSkills: (registry.skills || []).length,
+                skillExecutionsRecorded: usage.length
+            },
+            sourcesByProvider: sourceCounts,
+            skills: skillRows,
+            topConcepts: [...conceptCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([term, frequency]) => ({ term, frequency })),
+            recentSources: (registry.sources || []).slice(-25).reverse().map(source => ({
+                provider: source.provider || 'github', repository: source.repo,
+                file: source.file, url: source.url, license: source.license || null,
+                hash: source.hash, studiedAt: source.studied_at || null
+            })),
+            recentSkillUsage: usage.slice(0, 50)
+        });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 // ── STATUS (Enhanced) ──
 app.get('/api/status', async (req, res) => {
     await logRequest(req);
