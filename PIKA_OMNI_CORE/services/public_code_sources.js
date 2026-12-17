@@ -2,6 +2,18 @@
 
 const PROVIDERS=['github','gitlab','huggingface','codeberg'];
 const HF_TYPES=['models','spaces','datasets'];
+const PROVIDER_TERMS={
+ gitlab:['agent','python','automation','testing','machine learning','code analysis','workflow','parser'],
+ huggingface:['agent','python','code','llm','transformers','embedding','reinforcement learning','vision'],
+ codeberg:['agent','python','automation','testing','workflow','parser','learning','code'],
+ github:['autonomous code evolution','static analysis javascript','continual learning software agents','program synthesis testing','repository mining code intelligence']
+};
+function chooseProviderTerm(provider,state={}){
+ const terms=PROVIDER_TERMS[provider]||PROVIDER_TERMS.github;
+ const cursors=state.provider_topic_cursors||{};
+ const index=Math.max(0,Number(cursors[provider])||0)%terms.length;
+ return{query:terms[index],nextCursor:(index+1)%terms.length,index,total:terms.length};
+}
 const CODE_EXTENSIONS=/\.(?:js|cjs|mjs|py)$/i;
 const INTERESTING_PATH=/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory|plan|search|train|model|research|orchestrat|workflow|pipeline|engine|router)|(?:^|\/)(?:app|main|index|server|core|worker|planner|trainer)\.(?:js|cjs|mjs|py)$/i;
 const DENIED_PATH=/(?:^|\/)(?:\.git|node_modules|vendor|dist|build|coverage)(?:\/|$)|\.env|secret|token|credential|private|key\.pem|id_rsa/i;
@@ -37,15 +49,14 @@ function normalizeRepository(provider,item,extra={}){
  return null;
 }
 function searchRequest(provider,topic,state={}){
- const q=encodeURIComponent(topic);
- if(provider==='github')return{url:'https://api.github.com/search/repositories?q='+q+' in:name,description&sort=updated&per_page=30&page=1',repoType:null};
- if(provider==='gitlab')return{url:'https://gitlab.com/api/v4/projects?search='+q+'&visibility=public&simple=true&per_page=20&order_by=last_activity_at&sort=desc',repoType:null};
+ const choice=chooseProviderTerm(provider,state),query=provider==='github'?topic:choice.query,q=encodeURIComponent(query);
+ if(provider==='github')return{url:'https://api.github.com/search/repositories?q='+q+' in:name,description&sort=updated&per_page=30&page=1',repoType:null,query,nextProviderTopicCursor:choice.nextCursor};
+ if(provider==='gitlab')return{url:'https://gitlab.com/api/v4/projects?search='+q+'&visibility=public&archived=false&simple=false&per_page=20&order_by=last_activity_at&sort=desc',repoType:null,query,nextProviderTopicCursor:choice.nextCursor};
  if(provider==='huggingface'){
-  const cursor=Math.max(0,Number(state.hf_type_cursor)||0)%HF_TYPES.length,type=HF_TYPES[cursor];
-  const endpoint=type==='models'?'models':type;
-  return{url:'https://huggingface.co/api/'+endpoint+'?search='+q+'&limit=20&sort=lastModified&direction=-1',repoType:type,nextHfTypeCursor:(cursor+1)%HF_TYPES.length};
+  const cursor=Math.max(0,Number(state.hf_type_cursor)||0)%HF_TYPES.length,type=HF_TYPES[cursor],endpoint=type==='models'?'models':type;
+  return{url:'https://huggingface.co/api/'+endpoint+'?search='+q+'&limit=20&sort=lastModified&direction=-1',repoType:type,query,nextHfTypeCursor:(cursor+1)%HF_TYPES.length,nextProviderTopicCursor:choice.nextCursor};
  }
- if(provider==='codeberg')return{url:'https://codeberg.org/api/v1/repos/search?q='+q+'&limit=20&page=1',repoType:null};
+ if(provider==='codeberg')return{url:'https://codeberg.org/api/v1/repos/search?q='+q+'&limit=20&page=1',repoType:null,query,nextProviderTopicCursor:choice.nextCursor};
  throw new Error('Unsupported public code provider: '+provider);
 }
 function extractSearchItems(provider,payload){
@@ -117,4 +128,4 @@ function providerForUrl(url){
 function filterCandidatePaths(items,limit=6){
  return normalizeTreeItems({provider:'github'}, {tree:items}).slice(0,Math.max(1,Number(limit)||6));
 }
-module.exports={PROVIDERS,HF_TYPES,parseList,pathEncode,normalizeRepository,searchRequest,extractSearchItems,discoverPublicRepositories,repositoryTreeUrl,normalizeTreeItems,sourceRequest,providerForUrl,filterCandidatePaths};
+module.exports={PROVIDERS,HF_TYPES,PROVIDER_TERMS,chooseProviderTerm,parseList,pathEncode,normalizeRepository,searchRequest,extractSearchItems,discoverPublicRepositories,repositoryTreeUrl,normalizeTreeItems,sourceRequest,providerForUrl,filterCandidatePaths};
