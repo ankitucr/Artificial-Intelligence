@@ -3,7 +3,7 @@
 const fs=require('fs-extra');
 const path=require('path');
 const {inspectSource}=require('./repo_learning_loop');
-const DATA=path.join(__dirname,'../data');
+const DATA=process.env.PIKA_DATA_DIR||path.join(__dirname,'../data');
 const GENERATED=path.join(DATA,'generated_skills');
 async function listSkills(){
  const registry=await fs.readJson(path.join(DATA,'skills_registry.json')).catch(()=>({skills:[]}));

@@ -3,6 +3,14 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('fs-extra');
 const path=require('path');
+// Isolate every test from the live data folder: tests must never touch real skills, registry or queue.
+const os=require('os');
+const TEST_DATA=fs.mkdtempSync(path.join(os.tmpdir(),'pika-test-data-'));
+process.env.PIKA_DATA_DIR=TEST_DATA;
+// Generated skill modules live in the temp folder but still need the project's dependencies (acorn).
+process.env.NODE_PATH=[path.join(__dirname,'../node_modules'),process.env.NODE_PATH].filter(Boolean).join(path.delimiter);
+require('module').Module._initPaths();
+process.on('exit',()=>{try{fs.removeSync(TEST_DATA);}catch(_){}});
 const {tokens,similarity}=require('../core/offline_cognition');
 const {inspectSource,inspectPythonSource,inspectStructuredSource,accountRepositoryResult,mergeCandidates,revisionOf,useLearnedSkills,loadMaintenanceFindings,nextSchedulerDelay,recordSkillOutcomes,summarizeSkillMetrics,formatLearningLog,learningLogColor,applyProviderCooldown,clearProviderCooldown}=require('../services/repo_learning_loop');
 const {compileSkillModules}=require('../services/skill_compiler');
@@ -115,7 +123,7 @@ test('idle scheduler wakes at discovery cadence and pending queue polls faster',
 });
 
 test('maintenance replay rotates through stored public source snapshots',async()=>{
- const file=path.join(__dirname,'../data/source_snapshots.json');
+ const file=path.join(TEST_DATA,'source_snapshots.json');
  const existed=await fs.pathExists(file);
  const previous=existed?await fs.readJson(file):null;
  try{
@@ -208,7 +216,7 @@ test('public source adapters build provider-specific tree and raw file URLs',()=
  const cases=[
   [{provider:'github',full_name:'org/repo',default_branch:'main'},'https://api.github.com/repos/org/repo/git/trees/main?recursive=1','https://raw.githubusercontent.com/org/repo/main/src/agent.py'],
   [{provider:'gitlab',provider_id:42,full_name:'org/repo',default_branch:'main'},'https://gitlab.com/api/v4/projects/42/repository/tree?ref=main&recursive=true&per_page=100&page=1','https://gitlab.com/api/v4/projects/42/repository/files/src%2Fagent.py/raw?ref=main'],
-  [{provider:'huggingface',repo_type:'spaces',full_name:'org/repo',default_branch:'main',source_revision:'abc123'},'https://huggingface.co/api/spaces/org/repo/tree/abc123?recursive=true&expand=false','https://huggingface.co/spaces/org/repo/resolve/abc123/src/agent.py'],
+  [{provider:'huggingface',repo_type:'spaces',full_name:'org/repo',default_branch:'main',source_revision:'abc123abc123abc123abc123abc123abc123abc1'},'https://huggingface.co/api/spaces/org/repo/tree/abc123abc123abc123abc123abc123abc123abc1?recursive=true&expand=false','https://huggingface.co/spaces/org/repo/resolve/abc123abc123abc123abc123abc123abc123abc1/src/agent.py'],
   [{provider:'codeberg',full_name:'org/repo',default_branch:'main'},'https://codeberg.org/api/v1/repos/org/repo/git/trees/main?recursive=true','https://codeberg.org/api/v1/repos/org/repo/raw/src/agent.py?ref=main']
  ];
  for(const [repo,treeUrl,rawUrl] of cases){
@@ -276,7 +284,7 @@ test('public source adapters build provider-specific tree and raw file URLs',()=
  const cases=[
   [{provider:'github',full_name:'org/repo',default_branch:'main'},'https://api.github.com/repos/org/repo/git/trees/main?recursive=1','https://raw.githubusercontent.com/org/repo/main/src/agent.py'],
   [{provider:'gitlab',provider_id:42,full_name:'org/repo',default_branch:'main'},'https://gitlab.com/api/v4/projects/42/repository/tree?ref=main&recursive=true&per_page=100&page=1','https://gitlab.com/api/v4/projects/42/repository/files/src%2Fagent.py/raw?ref=main'],
-  [{provider:'huggingface',repo_type:'spaces',full_name:'org/repo',default_branch:'main',source_revision:'abc123'},'https://huggingface.co/api/spaces/org/repo/tree/abc123?recursive=true&expand=false','https://huggingface.co/spaces/org/repo/resolve/abc123/src/agent.py'],
+  [{provider:'huggingface',repo_type:'spaces',full_name:'org/repo',default_branch:'main',source_revision:'abc123abc123abc123abc123abc123abc123abc1'},'https://huggingface.co/api/spaces/org/repo/tree/abc123abc123abc123abc123abc123abc123abc1?recursive=true&expand=false','https://huggingface.co/spaces/org/repo/resolve/abc123abc123abc123abc123abc123abc123abc1/src/agent.py'],
   [{provider:'codeberg',full_name:'org/repo',default_branch:'main'},'https://codeberg.org/api/v1/repos/org/repo/git/trees/main?recursive=true','https://codeberg.org/api/v1/repos/org/repo/raw/src/agent.py?ref=main']
  ];
  for(const [repo,treeUrl,rawUrl] of cases){
@@ -346,7 +354,7 @@ test('learning cycle runs local skills against studied JS and Python source',asy
  assert.ok(events.some(event=>event.skill==='research_ast_analysis'));
  assert.ok(events.some(event=>event.skill==='research_continual_learning'));
  assert.ok(events.some(event=>event.skill==='research_repository_research'));
- const registry=await fs.readJson(path.join(__dirname,'../data/skills_registry.json'));
+ const registry=await fs.readJson(path.join(TEST_DATA,'skills_registry.json'));
  assert.ok(registry.skills.find(skill=>skill.id==='research_ast_analysis').uses>=1);
 });
 
@@ -406,7 +414,7 @@ test('health observer checks all seven base and nine generated skills sequential
 });
 
 test('existing synthesized skills upgrade their recipe without resetting learned usage',async()=>{
- const dir=path.join(__dirname,'../data/generated_skills');
+ const dir=path.join(TEST_DATA,'generated_skills');
  await fs.ensureDir(dir);
  const modulePath=path.join(dir,'research_js_async_flow.js');
  await fs.writeFile(modulePath,"module.exports={run(){return {success:true,result:{old:true}}}};",'utf8');
@@ -432,7 +440,7 @@ test('compiler generates runnable deterministic local skill modules',async()=>{
  assert.equal(result.total_count,7);
  assert.equal(result.base_modules,7);
  assert.equal(result.synthesized_modules,0);
- const dir=path.join(__dirname,'../data/generated_skills');
+ const dir=path.join(TEST_DATA,'generated_skills');
  const astPath=path.join(dir,'research_ast_analysis.js');
  const validatePath=path.join(dir,'research_validation.js');
  assert.ok(await fs.pathExists(astPath));
@@ -459,4 +467,83 @@ test('compiler generates runnable deterministic local skill modules',async()=>{
  const performance=require(performancePath).run({source:esm,file:'sample.mjs'});
  assert.equal(performance.success,true);
  assert.equal(performance.result.awaits,2);
+});
+
+test('Hugging Face uses a branch, not a timestamp, as git revision',()=>{
+ const stamped={provider:'huggingface',repo_type:'models',full_name:'example/model',default_branch:'main',source_revision:'2026-12-18T01:44:09.000Z'};
+ assert.equal(publicSources.fetchRef(stamped),'main');
+ assert.match(publicSources.repositoryTreeUrl(stamped),/\/tree\/main\?/);
+ assert.match(publicSources.sourceRequest(stamped,'README.md').url,/\/resolve\/main\/README\.md$/);
+ const sha='a'.repeat(40);
+ const pinned={...stamped,source_revision:sha};
+ assert.equal(publicSources.fetchRef(pinned),sha);
+ assert.ok(publicSources.repositoryTreeUrl(pinned).includes('/tree/'+sha));
+});
+
+test('skill guidance derives search terms from missing, weak and unused skills',()=>{
+ const guidance=require('../services/skill_guidance');
+ const registry={skills:[{id:'research_ast_analysis',uses:50},{id:'research_security_surface',uses:0}]};
+ const usageRows=Array.from({length:6},(_,i)=>({skill:'research_ast_analysis',success:i<2}));
+ const patterns={items:[{tags:['continual-learning'],summary:'orchestration frequency=9'},{tags:['continual-learning'],summary:'with frequency=20'}]};
+ const list=guidance.buildGuidance({registry,patterns,usageRows,recipeIds:['research_api_contract'],composites:[]});
+ const reasons=list.map(item=>item.reason);
+ assert.equal(list[0].reason,'missing_skill:research_api_contract');
+ assert.ok(reasons.some(reason=>reason.startsWith('weak_skill:research_ast_analysis')));
+ assert.ok(reasons.includes('underused_skill:research_security_surface'));
+ assert.ok(list.some(item=>item.term==='orchestration'&&item.reason==='learned_concept'));
+ assert.ok(!list.some(item=>item.term==='with'));
+});
+
+test('guided discovery alternates with rotation without skipping rotation terms',()=>{
+ const guidance=require('../services/skill_guidance');
+ assert.equal(guidance.shouldUseGuided({}),false);
+ assert.equal(guidance.shouldUseGuided({discovery_count:1}),true);
+ assert.equal(guidance.shouldUseGuided({discovery_count:2}),false);
+ const base={provider_topic_cursors:{gitlab:2}};
+ const plain=publicSources.chooseProviderTerm('gitlab',base);
+ const guided=publicSources.chooseProviderTerm('gitlab',{...base,guided_query:'security scanner'});
+ assert.equal(plain.nextCursor,3);
+ assert.equal(guided.query,'security scanner');
+ assert.equal(guided.nextCursor,2);
+ const state={guided_recent:['security scanner']};
+ const picked=guidance.pickGuidedTerm([{term:'security scanner',reason:'a'},{term:'rest api',reason:'b'}],state);
+ assert.equal(picked.term,'rest api');
+ guidance.recordGuided(state,picked);
+ assert.deepEqual(state.guided_recent,['security scanner','rest api']);
+});
+
+test('composed skills are built only from proven constituent skills and are self-tested',async()=>{
+ const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'pika-compose-'));
+ process.env.PIKA_DATA_DIR=tmp;
+ try{
+  const composer=require('../services/skill_composer');
+  const gen=path.join(tmp,'generated_skills');await fs.ensureDir(gen);
+  const need=['research_security_surface','research_dependency_surface','research_config_surface','research_api_contract'];
+  for(const id of need)await fs.writeFile(path.join(gen,id+'.js'),RECIPES[id].source,'utf8');
+  const finding={repo:'example/svc',file:'server.js',hash:'h1',url:'https://example.invalid/server.js',_source:"const express=require('express');\nconst router=express.Router();\nrouter.get('/health',h);\nconst k=process.env.API_KEY;\neval(x);"};
+  const registry={skills:need.map(id=>({id,uses:0,last_result:null,created_by:'pika-autonomous-skill-synthesizer'}))};
+  let result=await composer.composeSkills([finding],registry);
+  assert.equal(result.created.length,0,'unproven constituents must block composition');
+  for(const skill of registry.skills){skill.uses=composer.MIN_PROVEN_USES;skill.last_result='success';}
+  result=await composer.composeSkills([finding],registry);
+  assert.deepEqual(result.created.map(skill=>skill.id).sort(),['composite_code_risk_profile','composite_service_blueprint']);
+  const risk=registry.skills.find(skill=>skill.id==='composite_code_risk_profile');
+  assert.equal(risk.created_by,'pika-skill-composer');
+  assert.deepEqual(risk.composed_from,['research_security_surface','research_dependency_surface','research_config_surface']);
+  const usage=await composer.useComposedSkills([finding],registry);
+  assert.equal(usage.length,2);
+  assert.ok(usage.every(event=>event.success&&event.composed));
+  assert.match(usage.find(event=>event.skill==='composite_code_risk_profile').summary,/"riskLevel":"review"/);
+  assert.match(usage.find(event=>event.skill==='composite_service_blueprint').summary,/"kind":"service"/);
+  const again=await composer.composeSkills([finding],registry);
+  assert.equal(again.created.length,0,'an existing composite is reused, not recreated');
+  const {FIXTURES,validateHealthResult}=require('../services/skill_orchestrator');
+  for(const id of ['composite_code_risk_profile','composite_service_blueprint']){
+   const output=require(path.join(gen,id+'.js')).run({...FIXTURES[id]});
+   assert.equal(validateHealthResult(id,output).passed,true,id+' health fixture');
+  }
+ }finally{
+  process.env.PIKA_DATA_DIR=TEST_DATA;
+  await fs.remove(tmp);
+ }
 });

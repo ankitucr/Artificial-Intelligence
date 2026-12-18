@@ -12,7 +12,17 @@ function chooseProviderTerm(provider,state={}){
  const terms=PROVIDER_TERMS[provider]||PROVIDER_TERMS.github;
  const cursors=state.provider_topic_cursors||{};
  const index=Math.max(0,Number(cursors[provider])||0)%terms.length;
+ // Skill-guided discovery: a term derived from PIKA's own skill gaps overrides the rotation once,
+ // without advancing the rotation cursor so the built-in term cycle is not skipped.
+ const guided=typeof state.guided_query==='string'?state.guided_query.trim().slice(0,60):'';
+ if(guided)return{query:guided,nextCursor:index,index,total:terms.length,guided:true};
  return{query:terms[index],nextCursor:(index+1)%terms.length,index,total:terms.length};
+}
+// Hugging Face list responses often carry no commit sha, so source_revision can be a timestamp.
+// Only a real 40-hex commit id is a valid git revision; anything else falls back to the branch.
+function fetchRef(repo){
+ const rev=String(repo&&repo.source_revision||'');
+ return/^[0-9a-f]{40}$/i.test(rev)?rev:String(repo&&repo.default_branch||'main');
 }
 const CODE_EXTENSIONS=/\.(?:js|cjs|mjs|py|md|json|toml|ya?ml)$/i;
 const INTERESTING_PATH=/(evol|learn|mutat|skill|agent|patch|test|ast|parser|memory|plan|search|train|model|research|orchestrat|workflow|pipeline|engine|router|autom|graph|tool|prompt|reason|cognit|api|route|service|task|planner|executor|scheduler|config|app|main|index|server|core|worker|trainer|client|util|readme|model[-_]?card|package|pyproject|requirements|manifest)/i;
@@ -81,7 +91,7 @@ function repositoryTreeUrl(repo){
  }
  if(provider==='huggingface'){
   const type=repo.repo_type||'models';
-  return'https://huggingface.co/api/'+type+'/'+repo.full_name+'/tree/'+encodeURIComponent(repo.source_revision||repo.default_branch||'main')+'?recursive=true&expand=false';
+  return'https://huggingface.co/api/'+type+'/'+repo.full_name+'/tree/'+encodeURIComponent(fetchRef(repo))+'?recursive=true&expand=false';
  }
  if(provider==='codeberg'){
   const parts=String(repo.full_name).split('/');
@@ -107,7 +117,7 @@ function sourceRequest(repo,filePath){
  }
  if(provider==='huggingface'){
   const prefix=repo.repo_type&&repo.repo_type!=='models'?repo.repo_type+'/':'';
-  const revision=encodeURIComponent(repo.source_revision||repo.default_branch||'main');
+  const revision=encodeURIComponent(fetchRef(repo));
   return{url:'https://huggingface.co/'+prefix+repo.full_name+'/resolve/'+revision+'/'+file,evidenceUrl:'https://huggingface.co/'+prefix+repo.full_name+'/blob/'+revision+'/'+file};
  }
  if(provider==='codeberg'){
@@ -143,4 +153,4 @@ function providerForUrl(url){
 function filterCandidatePaths(items,limit=6){
  return normalizeTreeItems({provider:'github'}, {tree:items}).slice(0,Math.max(1,Number(limit)||6));
 }
-module.exports={PROVIDERS,HF_TYPES,PROVIDER_TERMS,chooseProviderTerm,parseList,pathEncode,normalizeRepository,searchRequest,extractSearchItems,discoverPublicRepositories,repositoryTreeUrl,normalizeTreeItems,rankRelevantFiles,sourceRequest,providerForUrl,filterCandidatePaths};
+module.exports={PROVIDERS,HF_TYPES,PROVIDER_TERMS,chooseProviderTerm,fetchRef,parseList,pathEncode,normalizeRepository,searchRequest,extractSearchItems,discoverPublicRepositories,repositoryTreeUrl,normalizeTreeItems,rankRelevantFiles,sourceRequest,providerForUrl,filterCandidatePaths};

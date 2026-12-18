@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('fs-extra');
 const path=require('path');
-const DIR=path.join(__dirname,'../data/generated_skills');
+const DIR=path.join(process.env.PIKA_DATA_DIR||path.join(__dirname,'../data'),'generated_skills');
 // Only these reviewed templates may become executable modules. Repo contents remain data.
 const TEMPLATES={
  research_ast_analysis:[
@@ -97,7 +97,7 @@ const TEMPLATES={
  ].join('\n')
 
 };
-const DATA=path.join(__dirname,'../data');
+const DATA=process.env.PIKA_DATA_DIR||path.join(__dirname,'../data');
 const BASE_SKILLS=[
  ['research_ast_analysis','AST Analysis','Extract JavaScript functions and syntax-tree structure.'],
  ['research_validation','Syntax Validation','Validate JavaScript syntax and report parse errors.'],
@@ -128,7 +128,7 @@ async function compileSkillModules(registry){
   generated.push({id,file:target,template_version:1});
  }
  const manifestModules=[...generated];
- for(const skill of registry.skills.filter(item=>item.created_by==='pika-autonomous-skill-synthesizer')){
+ for(const skill of registry.skills.filter(item=>item.created_by==='pika-autonomous-skill-synthesizer'||item.created_by==='pika-skill-composer')){
   const file=path.join(DIR,skill.id+'.js');
   if(await fs.pathExists(file)&&!manifestModules.some(item=>item.id===skill.id))manifestModules.push({id:skill.id,file,template_version:skill.version||1,created_by:skill.created_by});
  }

@@ -4,7 +4,7 @@
 const fs=require('fs-extra');
 const path=require('path');
 const crypto=require('crypto');
-const DATA=path.join(__dirname,'../data');
+const DATA=process.env.PIKA_DATA_DIR||path.join(__dirname,'../data');
 const GENERATED=path.join(DATA,'generated_skills');
 const USAGE=path.join(DATA,'skill_usage.jsonl');
 const RECIPE_VERSION=4;

@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('fs-extra');
 const path=require('path');
-const DATA=path.join(__dirname,'../data');
+const DATA=process.env.PIKA_DATA_DIR||path.join(__dirname,'../data');
 const GENERATED=path.join(DATA,'generated_skills');
 const HEALTH_LOG=path.join(DATA,'skill_health.jsonl');
 
@@ -21,7 +21,9 @@ const FIXTURES={
  research_dependency_surface:{file:'imports.py',source:'import os\nfrom pathlib import Path\nimport requests'},
  research_config_surface:{file:'config.js',source:"const key=process.env.API_KEY; const region=process.env['AWS_REGION'];"},
  research_documentation_surface:{file:'README.md',source:['# PIKA Agent','','## Usage','See [guide](https://example.invalid/guide).','','~~~js','run();','~~~'].join('\n')},
- research_manifest_surface:{file:'package.json',source:'{"name":"fixture","dependencies":{"acorn":"1"},"scripts":{"test":"node --test"}}'}
+ research_manifest_surface:{file:'package.json',source:'{"name":"fixture","dependencies":{"acorn":"1"},"scripts":{"test":"node --test"}}'},
+ composite_code_risk_profile:{file:'service.js',source:"const express=require('express');\nconst key=process.env.API_KEY;\nconst out=eval(userCode);\nconst cp=require('child_process');"},
+ composite_service_blueprint:{file:'server.js',source:"const express=require('express');\nconst router=express.Router();\nrouter.get('/health',handler);\nconst port=process.env.PORT;"}
 };
 function validateHealthResult(id,result){
  if(!result||result.success!==true||!result.result)return{passed:false,reason:result?.error||'Skill did not return a successful structured result'};
@@ -42,7 +44,9 @@ function validateHealthResult(id,result){
   research_dependency_surface:Number(value.dependencyCount)>=2,
   research_config_surface:Number(value.environmentVariableCount)>=2,
   research_documentation_surface:Number(value.headingCount)>=2&&Number(value.codeFenceCount)>=1,
-  research_manifest_surface:value.validJson===true&&Number(value.sectionCount)>=2&&value.valuesExposed===false
+  research_manifest_surface:value.validJson===true&&Number(value.sectionCount)>=2&&value.valuesExposed===false,
+  composite_code_risk_profile:value.riskLevel!=='low'&&Number(value.securitySignals)>=1&&Number(value.externalDependencies)>=1&&Number(value.environmentVariables)>=1&&Array.isArray(value.constituentsUsed)&&value.constituentsUsed.length===3,
+  composite_service_blueprint:value.kind==='service'&&Number(value.routeCount)>=1&&Number(value.dependencyCount)>=1&&Array.isArray(value.constituentsUsed)&&value.constituentsUsed.length>=2
  };
  if(Object.prototype.hasOwnProperty.call(minimums,id)&&!minimums[id])return{passed:false,reason:'Capability-specific output assertion failed'};
  return{passed:true,reason:null};

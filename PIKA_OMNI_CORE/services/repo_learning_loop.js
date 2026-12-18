@@ -4,7 +4,7 @@ const {compileSkillModules}=require('./skill_compiler');
 const publicSources=require('./public_code_sources');
 const {runSkillHealthSweep}=require('./skill_orchestrator');
 require('dotenv').config({path:path.join(__dirname,'../.env')});
-const DATA=path.join(__dirname,'../data'),REGISTRY=path.join(DATA,'skills_registry.json'),STATE=path.join(DATA,'repo_learning_state.json'),QUEUE=path.join(DATA,'repo_learning_queue.json'),LOG=path.join(DATA,'repo_learning.jsonl'),TEXT_LOG=path.join(DATA,'repo_learning.log'),USAGE_LOG=path.join(DATA,'skill_usage.jsonl'),PATTERNS=path.join(DATA,'learned_patterns.json'),SNAPSHOTS=path.join(DATA,'source_snapshots.json');
+const DATA=process.env.PIKA_DATA_DIR||path.join(__dirname,'../data'),REGISTRY=path.join(DATA,'skills_registry.json'),STATE=path.join(DATA,'repo_learning_state.json'),QUEUE=path.join(DATA,'repo_learning_queue.json'),LOG=path.join(DATA,'repo_learning.jsonl'),TEXT_LOG=path.join(DATA,'repo_learning.log'),USAGE_LOG=path.join(DATA,'skill_usage.jsonl'),PATTERNS=path.join(DATA,'learned_patterns.json'),SNAPSHOTS=path.join(DATA,'source_snapshots.json');
 const TOPICS=['autonomous code evolution','self improving software','static analysis javascript','repository mining code intelligence','continual learning software agents','program synthesis testing','software agent memory planning','incremental learning algorithms'];
 const DENY=/\.env|secret|token|credential|private|key\.pem|id_rsa/i,VERBOSE=process.env.PIKA_LEARNING_VERBOSE!=='0';
 const MAX_REPOS=Math.max(1,Math.min(4,Number(process.env.PIKA_LEARNING_REPOS_PER_CYCLE||2))),MAX_FILES=Math.max(1,Math.min(8,Number(process.env.PIKA_LEARNING_FILES_PER_REPO||6))),INTERVAL_MINUTES=Math.max(5,Number(process.env.PIKA_LEARNING_INTERVAL_MINUTES||15)),TOKEN=(process.env.GITHUB_TOKEN||'').trim();
@@ -386,9 +386,25 @@ if(shouldDiscover&&discoveryDue){
  }else{
   const provider=selected.provider,topicIndex=(Number(state.topic_cursor)||0)%TOPICS.length,topic=TOPICS[topicIndex],before=queue.length;
   setStatus({phase:'source_discovery',topic,repository:null,message:'Searching '+provider+' for '+topic});
-  log('SOURCE-SEARCH','Provider='+provider+' topic='+topic+' rotation='+selected.index+'/'+providerCount);
+  // Skill-guided discovery: every second discovery run searches for what PIKA's own skills need
+  // (missing capabilities, weak or under-used skills, concepts it keeps seeing). Others keep the rotation.
+  let guidedPick=null;
   try{
-   const discovered=await publicSources.discoverPublicRepositories(provider,topic,state,getJson),repos=discovered.repos||[];
+   const guidance=require('./skill_guidance');
+   if(guidance.shouldUseGuided(state)){
+    const list=await guidance.loadGuidance(DATA,{recipeIds:Object.keys(require('./skill_synthesizer').RECIPES),composites:Object.keys(require('./skill_composer').COMPOSITES)});
+    guidedPick=guidance.pickGuidedTerm(list,state);
+   }
+  }catch(_){guidedPick=null;}
+  state.guided_query=guidedPick?guidedPick.term:null;
+  state.discovery_count=(Number(state.discovery_count)||0)+1;
+  const searchTopic=guidedPick?guidedPick.term:topic;
+  if(guidedPick)log('SKILL-GUIDED','Search term chosen from skill needs: "'+guidedPick.term+'" | reason='+guidedPick.reason);
+  log('SOURCE-SEARCH','Provider='+provider+' topic='+searchTopic+' rotation='+selected.index+'/'+providerCount+(guidedPick?' guided=true':''));
+  try{
+   const discovered=await publicSources.discoverPublicRepositories(provider,searchTopic,state,getJson),repos=discovered.repos||[];
+   state.guided_query=null;
+   if(guidedPick)require('./skill_guidance').recordGuided(state,guidedPick);
    report.repositories_found=repos.length;
    queue=mergeCandidates(queue,repos,seen);
    const added=queue.length-before,already=Math.max(0,repos.length-added);
@@ -398,7 +414,7 @@ if(shouldDiscover&&discoveryDue){
    state.provider_topic_cursors=state.provider_topic_cursors||{};state.provider_topic_cursors[provider]=discovered.nextProviderTopicCursor??state.provider_topic_cursors[provider]??0;
    clearProviderCooldown(state,provider);
    state.provider_cursor=(selected.index+1)%providerCount;
-   state.topic_cursor=(topicIndex+1)%TOPICS.length;
+   if(!guidedPick)state.topic_cursor=(topicIndex+1)%TOPICS.length;
    state.last_discovery_at=new Date().toISOString();
    await saveQueue(queue);await saveState(state);
    log('SEARCH-RESULT','provider='+provider+' query='+(discovered.query||topic)+' repo_type='+(discovered.repoType||'repository')+' candidates='+repos.length+' new_queue='+added+' already_seen='+already+' next_provider='+ENABLED_PROVIDERS[state.provider_cursor]);
@@ -443,8 +459,13 @@ while(processedRepositories<MAX_REPOS&&attemptedRepositories<MAX_REPOS&&queue.le
   const skillUsage=await useLearnedSkills(findings,registry);
   const createdSkills=await synthesizer.synthesizeSkills(findings,registry);
   const generatedUsage=await synthesizer.useSynthesizedSkills(findings,registry);
+  // Composition: build new skills out of earlier skills that already proved themselves, then use them.
+  const composer=require('./skill_composer');
+  const composedSkills=await composer.composeSkills(findings,registry);
+  const composedUsage=await composer.useComposedSkills(findings,registry);
+  createdSkills.created.push(...composedSkills.created);createdSkills.updated.push(...composedSkills.updated);
   const postSynthesisCompile=await compileSkillModules(registry);
-  const allSkillUsage=skillUsage.concat(generatedUsage);
+  const allSkillUsage=skillUsage.concat(generatedUsage,composedUsage);
   cycleSkillEvents.push(...allSkillUsage);
   recordSkillOutcomes(report,allSkillUsage);
   report.skills_created=(report.skills_created||0)+createdSkills.created.length;
@@ -483,7 +504,12 @@ while(processedRepositories<MAX_REPOS&&attemptedRepositories<MAX_REPOS&&queue.le
   log('SKILL-MAINTENANCE','Replaying '+maintenanceFindings.length+' older source snapshots through applicable skills; new files excluded='+cycleFindings.length+' | cursor='+state.maintenance_cursor);
   const maintenanceBase=await useLearnedSkills(maintenanceFindings,registry);
   const maintenanceGenerated=await synthesizer.useSynthesizedSkills(maintenanceFindings,registry);
-  const maintenanceUsage=maintenanceBase.concat(maintenanceGenerated);
+  const maintenanceComposer=require('./skill_composer');
+  const maintenanceComposed=await maintenanceComposer.composeSkills(maintenanceFindings,registry);
+  const maintenanceComposedUsage=await maintenanceComposer.useComposedSkills(maintenanceFindings,registry);
+  report.skills_created=(report.skills_created||0)+maintenanceComposed.created.length;
+  report.skills_updated=(report.skills_updated||0)+maintenanceComposed.updated.length;
+  const maintenanceUsage=maintenanceBase.concat(maintenanceGenerated,maintenanceComposedUsage);
   cycleSkillEvents.push(...maintenanceUsage);
   recordSkillOutcomes(report,maintenanceUsage);
   report.skill_runs+=maintenanceUsage.length;
