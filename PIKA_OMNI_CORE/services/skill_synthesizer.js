@@ -218,12 +218,12 @@ async function useSynthesizedSkills(findings,registry){
     delete require.cache[require.resolve(file)];
     const started=Date.now();
     const result=require(file).run({source:finding._source||'',file:finding.file});
-    const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,success:!!result?.success,duration_ms:Date.now()-started,summary:JSON.stringify(result?.result||{}).slice(0,500),error:result?.error||(!result?.success?'Skill returned success=false':null),generated_skill:true};
+    const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,success:!!result?.success,duration_ms:Date.now()-started,summary:JSON.stringify(result?.result||{}).slice(0,500),error:result?.error||(!result?.success?'Skill returned success=false':null),generated_skill:true,replay:!!finding.maintenance_replay};
     await fs.appendFile(USAGE,JSON.stringify(event)+'\n');events.push(event);
     skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result=event.success?'success':'failed';
     synthLog(event.success?'USE-SUCCESS':'FAILED',skill.id+' | '+finding.repo+'/'+finding.file+(event.error?' | error='+event.error:''));
    }catch(error){
-    const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,success:false,duration_ms:0,summary:null,error:error.message,generated_skill:true};
+    const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,success:false,duration_ms:0,summary:null,error:error.message,generated_skill:true,replay:!!finding.maintenance_replay};
     await fs.appendFile(USAGE,JSON.stringify(event)+'\n');events.push(event);
     skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result='failed';
     synthLog('ERROR',skill.id+' | '+finding.repo+'/'+finding.file+' | '+error.message);

@@ -37,7 +37,7 @@ function uniquePush(list,seen,item){
 function successRates(usageRows){
  const stats=new Map();
  for(const row of usageRows||[]){
-  if(!row||!row.skill)continue;
+  if(!row||!row.skill||row.replay)continue; // replayed snapshots are not independent evidence
   const s=stats.get(row.skill)||{runs:0,ok:0};
   s.runs++;if(row.success)s.ok++;
   stats.set(row.skill,s);

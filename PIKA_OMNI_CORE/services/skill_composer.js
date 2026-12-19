@@ -156,7 +156,7 @@ async function useComposedSkills(findings,registry){
  for(const skill of (registry.skills||[]).filter(s=>s.created_by===CREATED_BY)){
   const def=COMPOSITES[skill.id];if(!def)continue;
   for(const finding of evidenceFor(def,findings,recipes)){
-   const base={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,generated_skill:true,composed:true};
+   const base={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:skill.id,generated_skill:true,composed:true,replay:!!finding.maintenance_replay};
    try{
     const file=path.join(GEN(),skill.id+'.js');
     delete require.cache[require.resolve(file)];

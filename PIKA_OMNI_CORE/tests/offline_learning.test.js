@@ -547,3 +547,83 @@ test('composed skills are built only from proven constituent skills and are self
   await fs.remove(tmp);
  }
 });
+
+test('governor backs off only after a real stall and caps the delay',()=>{
+ const governor=require('../services/learning_governor');
+ assert.equal(governor.backoffDelay(30000,0),30000);
+ assert.equal(governor.backoffDelay(30000,governor.STALL_THRESHOLD-1),30000);
+ assert.equal(governor.backoffDelay(30000,governor.STALL_THRESHOLD),60000);
+ assert.equal(governor.backoffDelay(30000,governor.STALL_THRESHOLD+2),240000);
+ assert.equal(governor.backoffDelay(30000,500),governor.MAX_BACKOFF_MS);
+ assert.equal(governor.backoffDelay(30*60000,50),30*60000,'never shortens a longer base delay');
+ assert.equal(governor.cycleProgressed({files:0,repositories:0,skills_created:0}),false);
+ assert.equal(governor.cycleProgressed({files:3}),true);
+ assert.equal(governor.cycleProgressed({repositories:1}),true);
+});
+
+test('permanent source errors are dropped at once while transient ones are retried',()=>{
+ const governor=require('../services/learning_governor');
+ assert.equal(governor.isPermanentSourceError('huggingface HTTP 404: {"error":"Invalid rev id"}'),true);
+ assert.equal(governor.isPermanentSourceError('gitlab HTTP 410: gone'),true);
+ assert.equal(governor.isPermanentSourceError('github HTTP 500: server error'),false);
+ assert.equal(governor.isPermanentSourceError('request timed out'),false);
+});
+
+test('maintenance replay does one full pass per skill version and then stops',async()=>{
+ const governor=require('../services/learning_governor');
+ const file=path.join(TEST_DATA,'source_snapshots.json');
+ await fs.writeJson(file,{items:{
+  'github:org/repo/a.py':{repo:'github:org/repo',file:'a.py',provider:'github',hash:'a',source:'def a():\n    return 1'},
+  'github:org/repo/b.py':{repo:'github:org/repo',file:'b.py',provider:'github',hash:'b',source:'def b():\n    return 2'},
+  'github:org/repo/c.py':{repo:'github:org/repo',file:'c.py',provider:'github',hash:'c',source:'def c():\n    return 3'}
+ }});
+ const prior=process.env.PIKA_MAINTENANCE_FILES_PER_CYCLE;
+ process.env.PIKA_MAINTENANCE_FILES_PER_CYCLE='2';
+ try{
+  const registry={skills:[{id:'research_validation',version:1,recipe_version:1}]};
+  const gate=()=>({fingerprint:governor.replayFingerprint(registry)});
+  const state={maintenance_cursor:0};
+  const first=await loadMaintenanceFindings(state,new Set(),gate());
+  const second=await loadMaintenanceFindings(state,new Set(),gate());
+  assert.equal(first.length+second.length,3+1,'second call wraps to finish the third file plus one repeat of the window');
+  const third=await loadMaintenanceFindings(state,new Set(),gate());
+  assert.equal(third.length,0,'full pass done: no more replay');
+  assert.equal((await loadMaintenanceFindings(state,new Set(),gate())).length,0);
+  registry.skills[0].version=2;
+  const afterUpgrade=await loadMaintenanceFindings(state,new Set(),gate());
+  assert.ok(afterUpgrade.length>0,'a skill version change triggers a new regression pass');
+  registry.skills.push({id:'composite_code_risk_profile',version:1,recipe_version:1});
+  assert.notEqual(governor.replayFingerprint(registry),governor.replayFingerprint({skills:[registry.skills[0]]}),'a new skill triggers replay');
+  const ungated=await loadMaintenanceFindings({maintenance_cursor:0});
+  assert.ok(ungated.length>0,'calls without a gate keep the old behaviour');
+ }finally{
+  if(prior===undefined)delete process.env.PIKA_MAINTENANCE_FILES_PER_CYCLE;else process.env.PIKA_MAINTENANCE_FILES_PER_CYCLE=prior;
+  await fs.remove(file);
+ }
+});
+
+test('replay does not inflate live skill counters but keeps replay_runs and failures visible',()=>{
+ const governor=require('../services/learning_governor');
+ const registry={skills:[{id:'a',uses:5,last_used_at:'t0',last_result:'success'},{id:'base'}]};
+ const before=governor.snapshotCounters(registry);
+ registry.skills[0].uses=9;registry.skills[0].last_used_at='t1';registry.skills[0].last_result='failed';
+ registry.skills[1].uses=2;registry.skills[1].last_used_at='t1';
+ governor.restoreLiveCounters(registry,before);
+ assert.equal(registry.skills[0].uses,5);
+ assert.equal(registry.skills[0].last_used_at,'t0');
+ assert.equal(registry.skills[0].replay_runs,4);
+ assert.equal(registry.skills[0].last_result,'failed','a replay regression stays visible');
+ assert.equal('uses' in registry.skills[1],false,'a skill that never tracked uses does not gain a counter');
+ assert.equal(registry.skills[1].replay_runs,2);
+});
+
+test('skill guidance ignores replayed usage rows when judging weak skills',()=>{
+ const guidance=require('../services/skill_guidance');
+ const registry={skills:[{id:'research_ast_analysis',uses:50}]};
+ const replayFailures=Array.from({length:10},()=>({skill:'research_ast_analysis',success:false,replay:true}));
+ const list=guidance.buildGuidance({registry,patterns:{items:[]},usageRows:replayFailures,recipeIds:[],composites:[]});
+ assert.ok(!list.some(item=>item.reason.startsWith('weak_skill:')),'replay failures alone must not mark a skill weak');
+ const live=Array.from({length:6},()=>({skill:'research_ast_analysis',success:false}));
+ const weak=guidance.buildGuidance({registry,patterns:{items:[]},usageRows:live,recipeIds:[],composites:[]});
+ assert.ok(weak.some(item=>item.reason.startsWith('weak_skill:research_ast_analysis')));
+});

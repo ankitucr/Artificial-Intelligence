@@ -124,3 +124,10 @@ Safety boundary: source fetched from public repositories is never executed. It i
 ## Fixes in this change
 - Hugging Face tree and file URLs used the repository's last-modified timestamp as a git revision when the search response carried no commit id, which returned HTTP 404 for every queued Hugging Face repository and stalled the queue. A revision is now used only if it is a 40-character commit id; otherwise the default branch is used.
 - `npm run test:offline` previously wrote to the live `data/` folder, including `skills_registry.json` and `generated_skills/`. Tests now run against a temporary folder selected with `PIKA_DATA_DIR` (also honoured by the services). Live data is not touched by tests.
+
+## Learning governor (stall control, honest replay, fast drop)
+Found in a real 40-hour Termux run (cycles 564 to 2518): the loop studied no new files for about two days but kept cycling every 30 seconds, and maintenance replay re-ran the same ~100 stored snapshots through the same skills about 150 times. `services/learning_governor.js` fixes this:
+- **Stall backoff:** after 5 cycles in a row with no new studied files, no new repository and no created skill, the wait doubles per further stalled cycle, capped at 15 minutes (`[STALL]` log line, `no_progress_cycles` in the cycle report and state). Any progress resets it.
+- **Replay is a regression check, not learning:** one full replay pass per skill-code fingerprint (skill id, version, recipe version). A new skill or a version change triggers one new pass; otherwise replay stops. Replay no longer raises a skill's `uses` or `last_used_at` (counted in `replay_runs` instead); `last_result` is still updated so a regression stays visible. Replayed usage rows carry `replay:true` and are ignored by skill guidance.
+- **Permanent errors are not retried:** HTTP 404, 410 and 451 drop the repository at once instead of after three attempts. Dropped repositories are not marked as seen, so they can be rediscovered.
+- Note: `uses` values recorded before this change include replay runs and are not corrected retroactively.

@@ -2,6 +2,7 @@
 const fs=require('fs-extra'),path=require('path'),crypto=require('crypto'),acorn=require('acorn');
 const {compileSkillModules}=require('./skill_compiler');
 const publicSources=require('./public_code_sources');
+const governor=require('./learning_governor');
 const {runSkillHealthSweep}=require('./skill_orchestrator');
 require('dotenv').config({path:path.join(__dirname,'../.env')});
 const DATA=process.env.PIKA_DATA_DIR||path.join(__dirname,'../data'),REGISTRY=path.join(DATA,'skills_registry.json'),STATE=path.join(DATA,'repo_learning_state.json'),QUEUE=path.join(DATA,'repo_learning_queue.json'),LOG=path.join(DATA,'repo_learning.jsonl'),TEXT_LOG=path.join(DATA,'repo_learning.log'),USAGE_LOG=path.join(DATA,'skill_usage.jsonl'),PATTERNS=path.join(DATA,'learned_patterns.json'),SNAPSHOTS=path.join(DATA,'source_snapshots.json');
@@ -29,7 +30,7 @@ function learningLogColor(level,message=''){
  if(['SKILL-FAILURE','SKILL-ERROR','CYCLE-FAIL','TIMER-ERROR','DROP'].includes(level))return LOG_COLORS.RED;
  if(level==='FILE-WARN')return LOG_COLORS.YELLOW;
  if(['SKILL-INVALID','VALIDATION-ISSUE'].includes(level))return LOG_COLORS.ORANGE;
- if(['RATE-LIMIT','RETRY','SEARCH-ERROR','DISCOVERY-PAUSE','SOURCE-COOLDOWN'].includes(level))return LOG_COLORS.YELLOW;
+ if(['RATE-LIMIT','RETRY','SEARCH-ERROR','DISCOVERY-PAUSE','SOURCE-COOLDOWN','STALL'].includes(level))return LOG_COLORS.YELLOW;
  if(['SOURCE-SEARCH','SEARCH','SEARCH-RESULT','DISCOVERY'].includes(level))return LOG_COLORS.BLUE;
  
  if(['QUEUE','REPO','TREE','REPO-DONE'].includes(level))return LOG_COLORS.MAGENTA;
@@ -257,14 +258,14 @@ async function useLearnedSkills(findings,registry){
        : id==='research_validation'
         ? 'valid='+String(result?.result?.valid??false)+', language='+String(result?.result?.language||'javascript')
         : 'functions='+String(result?.result?.functions??0)+', loops='+String(result?.result?.loops??0)+', awaits='+String(result?.result?.awaits??0)+', sync_file_calls='+String(result?.result?.synchronousFileCalls??0);
-    const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:id,success,duration_ms:Date.now()-started,summary,error:result?.error||(validationInvalid?result?.result?.error||'Source syntax is invalid':null),validation_valid:id==='research_validation'?(result?.result?.valid??null):null};
+    const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:id,replay:!!finding.maintenance_replay,success,duration_ms:Date.now()-started,summary,error:result?.error||(validationInvalid?result?.result?.error||'Source syntax is invalid':null),validation_valid:id==='research_validation'?(result?.result?.valid??null):null};
     usage.push(event);await fs.appendFile(USAGE_LOG,JSON.stringify(event)+'\n');
     skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result=success?'success':'failed';
     const pattern={repo:finding.repo,file:finding.file,skill:id,tags:finding.tags||[],summary,observed_at:event.at,source_hash:finding.hash};
     items.push(pattern);
     log(validationInvalid?'SKILL-INVALID':'SKILL-USE',finding.repo+'/'+finding.file+' -> '+id+' | '+(validationInvalid?'INVALID':success?'SUCCESS':'FAILED')+' | '+summary+(event.error?' | error='+event.error:''));
    }catch(error){
-    const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:id,success:false,duration_ms:Date.now()-started,error:error.message};
+    const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:id,replay:!!finding.maintenance_replay,success:false,duration_ms:Date.now()-started,error:error.message};
     usage.push(event);await fs.appendFile(USAGE_LOG,JSON.stringify(event)+'\n');
     skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result='failed';
     log('SKILL-ERROR',finding.repo+'/'+finding.file+' -> '+id+' | '+error.message);
@@ -296,7 +297,7 @@ async function useLearnedSkills(findings,registry){
     try{
      delete require.cache[require.resolve(modulePath)];
      const result=require(modulePath).run({before:previous.source||'',after:finding._source||'',file:finding.file});
-     const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:id,success:!!result?.success,duration_ms:0,summary:result?.result?'syntax_valid='+result.result.candidateSyntaxValid+', added_lines='+result.result.estimatedAdded+', removed_lines='+result.result.estimatedRemoved:null,error:result?.error||null};
+     const event={at:new Date().toISOString(),repo:finding.repo,file:finding.file,skill:id,replay:!!finding.maintenance_replay,success:!!result?.success,duration_ms:0,summary:result?.result?'syntax_valid='+result.result.candidateSyntaxValid+', added_lines='+result.result.estimatedAdded+', removed_lines='+result.result.estimatedRemoved:null,error:result?.error||null};
      usage.push(event);await fs.appendFile(USAGE_LOG,JSON.stringify(event)+'\n');skill.uses=(Number(skill.uses)||0)+1;skill.last_used_at=event.at;skill.last_result=event.success?'success':'failed';log('SKILL-USE',finding.repo+'/'+finding.file+' -> '+id+' | '+(event.summary||event.error||'completed'));
     }catch(error){log('SKILL-ERROR',finding.repo+'/'+finding.file+' -> '+id+' | '+error.message);}
    }
@@ -310,10 +311,15 @@ async function useLearnedSkills(findings,registry){
  await fs.writeJson(REGISTRY,registry,{spaces:2});
  return usage;
 }
-async function loadMaintenanceFindings(state,excludeHashes=new Set()){
+async function loadMaintenanceFindings(state,excludeHashes=new Set(),gate=null){
  const snapshots=await fs.readJson(SNAPSHOTS).catch(()=>({items:{}}));
  const entries=Object.entries(snapshots.items||{}).filter(([key,item])=>item&&String(item.source||'').trim()&&!excludeHashes.has(item.hash));
  if(!entries.length)return[];
+ // Replay is a regression check: one full pass per skill-code fingerprint, then stop until skills change.
+ if(gate&&gate.fingerprint){
+  if(!state.replay_pass||state.replay_pass.fingerprint!==gate.fingerprint)state.replay_pass={fingerprint:gate.fingerprint,replayed:0,started_at:new Date().toISOString()};
+  if(state.replay_pass.replayed>=entries.length)return[];
+ }
  const limit=Math.max(1,Math.min(16,Number(process.env.PIKA_MAINTENANCE_FILES_PER_CYCLE||6)));
  const start=Math.max(0,Number(state.maintenance_cursor)||0)%entries.length;
  const selected=[];
@@ -327,6 +333,7 @@ async function loadMaintenanceFindings(state,excludeHashes=new Set()){
   selected.push({repo,file,provider:snapshot.provider||'github',url:snapshot.url||null,source_url:snapshot.source_url||null,repository_revision:snapshot.repository_revision||null,license:snapshot.license||null,_source:source,hash:snapshot.hash||details.hash,tags:snapshot.tags||details.tags||[],...details,maintenance_replay:true});
  }
  state.maintenance_cursor=(start+selected.length)%entries.length;
+ if(gate&&gate.fingerprint&&state.replay_pass)state.replay_pass.replayed+=selected.length;
  return selected;
 }
 function summarizeSkillMetrics(events){
@@ -490,17 +497,19 @@ while(processedRepositories<MAX_REPOS&&attemptedRepositories<MAX_REPOS&&queue.le
   }
   repo.attempts=(repo.attempts||0)+1;
   report.errors.push(provider+':'+repo.full_name+': '+error.message);
-  if(repo.attempts<3){queue.push(repo);log('RETRY',provider+':'+repo.full_name+' attempt='+repo.attempts+' reason='+error.message);}
-  else log('DROP','Skipping inaccessible '+provider+' repository after 3 attempts: '+repo.full_name+' | '+error.message);
+  const permanentError=governor.isPermanentSourceError(error.message);
+  if(repo.attempts<3&&!permanentError){queue.push(repo);log('RETRY',provider+':'+repo.full_name+' attempt='+repo.attempts+' reason='+error.message);}
+  else log('DROP','Skipping inaccessible '+provider+' repository after '+repo.attempts+' attempt(s)'+(permanentError?' (permanent error, not retried)':'')+': '+repo.full_name+' | '+error.message);
   await saveQueue(queue);
  }
 }
 
 {
  const currentHashes=new Set(cycleFindings.map(item=>item.hash).filter(Boolean));
- const maintenanceFindings=await loadMaintenanceFindings(state,currentHashes);
+ const maintenanceFindings=await loadMaintenanceFindings(state,currentHashes,{fingerprint:governor.replayFingerprint(registry)});
  report.maintenance_files=maintenanceFindings.length;
  if(maintenanceFindings.length){
+  const liveCounters=governor.snapshotCounters(registry);
   log('SKILL-MAINTENANCE','Replaying '+maintenanceFindings.length+' older source snapshots through applicable skills; new files excluded='+cycleFindings.length+' | cursor='+state.maintenance_cursor);
   const maintenanceBase=await useLearnedSkills(maintenanceFindings,registry);
   const maintenanceGenerated=await synthesizer.useSynthesizedSkills(maintenanceFindings,registry);
@@ -510,6 +519,7 @@ while(processedRepositories<MAX_REPOS&&attemptedRepositories<MAX_REPOS&&queue.le
   report.skills_created=(report.skills_created||0)+maintenanceComposed.created.length;
   report.skills_updated=(report.skills_updated||0)+maintenanceComposed.updated.length;
   const maintenanceUsage=maintenanceBase.concat(maintenanceGenerated,maintenanceComposedUsage);
+  governor.restoreLiveCounters(registry,liveCounters);
   cycleSkillEvents.push(...maintenanceUsage);
   recordSkillOutcomes(report,maintenanceUsage);
   report.skill_runs+=maintenanceUsage.length;
@@ -520,7 +530,7 @@ while(processedRepositories<MAX_REPOS&&attemptedRepositories<MAX_REPOS&&queue.le
   log('SKILL-MAINTENANCE','Replay complete | snapshots='+maintenanceFindings.length+' | runs='+maintenanceUsage.length+' | success='+(maintenanceUsage.filter(item=>item.success!==false).length)+' | failures='+maintenanceUsage.filter(item=>item.success===false).length);
  }else{
   report.maintenance_files=0;report.maintenance_skill_runs=0;
-  log('SKILL-MAINTENANCE','No eligible older source snapshots for this cycle; new files='+cycleFindings.length);
+  log('SKILL-MAINTENANCE','No replay needed: full pass already done for the current skill versions, or no stored snapshots; new files='+cycleFindings.length);
  }
 }
 
@@ -531,9 +541,9 @@ report.skill_health_failures=health.events.filter(item=>!item.skipped&&!item.pas
 await fs.writeJson(REGISTRY,registry,{spaces:2});
 log('SKILL-HEALTH-SUMMARY','checked='+health.checked+' passed='+health.passed+' failed='+health.failed+' skipped='+health.skipped);
 
-const generated=await compileSkillModules(registry);report.skill_modules=generated.total_count||generated.count;report.skills=registry.skills.length;report.queue_remaining=queue.length;report.cycle=(Number(state.cycle)||0)+1;state.cycle=report.cycle;report.duration_ms=Date.now()-started;report.skill_metrics=summarizeSkillMetrics(cycleSkillEvents);report.skill_successes=cycleSkillEvents.filter(item=>item.success!==false).length;report.skill_failed=cycleSkillEvents.filter(item=>item.success===false).length;report.provider_cooldowns=[...new Set(report.provider_cooldowns)];report.providers_used=[...new Set([...(report.providers_studied||[]),...report.provider_discovery.map(item=>item.provider)])];logSkillMetrics(report.skill_metrics);state.seen=[...seen].slice(-2000);state.last_run=new Date().toISOString();state.last_report=report;state.blocked_until=null;await saveQueue(queue);await saveState(state);await fs.appendFile(LOG,JSON.stringify(report)+'\n');const status=(report.errors.length||report.skill_failures.length||report.validation_issues.length||(report.skill_health?.failed||0))?'completed_with_warnings':'completed';setStatus({status,phase:'idle',last_run:new Date().toISOString(),last_report:report,repository:null,queue_pending:queue.length,blocked_until:null,message:'Cycle '+report.cycle+' completed; queued work='+queue.length});log('CYCLE-DONE','cycle='+report.cycle+' studied_with_sources='+report.repositories+' scanned='+report.repositories_scanned+' empty='+report.empty_repositories+' candidates='+report.repositories_found+' already_indexed='+report.already_indexed+' files='+report.files+' python_files='+report.python_files+' documentation_files='+report.documentation_files+' manifest_files='+report.manifest_files+' maintenance_files='+(report.maintenance_files||0)+' maintenance_skill_runs='+(report.maintenance_skill_runs||0)+' empty_source_files='+report.empty_source_files+' skipped_large_files='+report.skipped_large_files+' providers='+(report.providers_used||[]).join(',')+' skills='+report.skills+' skill_modules='+report.skill_modules+' skills_created='+report.skills_created+' skills_updated='+report.skills_updated+' skills_used='+report.skills_used+' skill_runs='+report.skill_runs+' skill_health='+(report.skill_health?.passed||0)+'/'+(report.skill_health?.checked||0)+' queue='+queue.length+' skill_failures='+report.skill_failures.length+' validation_issues='+report.validation_issues.length+' errors='+report.errors.length+' duration='+report.duration_ms+'ms');return report;
+const generated=await compileSkillModules(registry);report.skill_modules=generated.total_count||generated.count;report.skills=registry.skills.length;report.queue_remaining=queue.length;report.cycle=(Number(state.cycle)||0)+1;state.cycle=report.cycle;report.duration_ms=Date.now()-started;report.skill_metrics=summarizeSkillMetrics(cycleSkillEvents);report.skill_successes=cycleSkillEvents.filter(item=>item.success!==false).length;report.skill_failed=cycleSkillEvents.filter(item=>item.success===false).length;report.provider_cooldowns=[...new Set(report.provider_cooldowns)];report.providers_used=[...new Set([...(report.providers_studied||[]),...report.provider_discovery.map(item=>item.provider)])];logSkillMetrics(report.skill_metrics);state.no_progress_cycles=governor.cycleProgressed(report)?0:(Number(state.no_progress_cycles)||0)+1;report.no_progress_cycles=state.no_progress_cycles;state.seen=[...seen].slice(-2000);state.last_run=new Date().toISOString();state.last_report=report;state.blocked_until=null;await saveQueue(queue);await saveState(state);await fs.appendFile(LOG,JSON.stringify(report)+'\n');const status=(report.errors.length||report.skill_failures.length||report.validation_issues.length||(report.skill_health?.failed||0))?'completed_with_warnings':'completed';setStatus({status,phase:'idle',last_run:new Date().toISOString(),last_report:report,repository:null,queue_pending:queue.length,blocked_until:null,message:'Cycle '+report.cycle+' completed; queued work='+queue.length});log('CYCLE-DONE','cycle='+report.cycle+' studied_with_sources='+report.repositories+' scanned='+report.repositories_scanned+' empty='+report.empty_repositories+' candidates='+report.repositories_found+' already_indexed='+report.already_indexed+' files='+report.files+' python_files='+report.python_files+' documentation_files='+report.documentation_files+' manifest_files='+report.manifest_files+' maintenance_files='+(report.maintenance_files||0)+' maintenance_skill_runs='+(report.maintenance_skill_runs||0)+' empty_source_files='+report.empty_source_files+' skipped_large_files='+report.skipped_large_files+' providers='+(report.providers_used||[]).join(',')+' skills='+report.skills+' skill_modules='+report.skill_modules+' skills_created='+report.skills_created+' skills_updated='+report.skills_updated+' skills_used='+report.skills_used+' skill_runs='+report.skill_runs+' skill_health='+(report.skill_health?.passed||0)+'/'+(report.skill_health?.checked||0)+' queue='+queue.length+' skill_failures='+report.skill_failures.length+' validation_issues='+report.validation_issues.length+' errors='+report.errors.length+' duration='+report.duration_ms+'ms');return report;
 }catch(error){report.errors.push(error.message);report.duration_ms=Date.now()-started;setStatus({status:'failed',phase:'error',last_error:error.message,message:'Cycle failed: '+error.message});log('CYCLE-FAIL',error.stack||error.message);throw error;}finally{busy=false;}}
-function startRepoLearningLoop(options={}){const idleInterval=Math.max(5,Number(options.intervalMinutes||INTERVAL_MINUTES))*60000;if(global.__pikaRepoLearningTimer){log('SCHEDULER','Already registered.');return global.__pikaRepoLearningTimer;}log('SCHEDULER','Continuous learn-use loop registered. Sources='+ENABLED_PROVIDERS.join(',')+'; queue poll='+Math.round(QUEUE_POLL_MS/1000)+'s; discovery interval='+PROVIDER_DISCOVERY_MINUTES+'m; idle interval='+Math.round(idleInterval/60000)+'m.');log('LEGEND','CYAN=cycle/scheduler | BLUE=public-source discovery | MAGENTA=repository/queue | GRAY=file scan | GREEN=skill success/create | RED=skill failure | ORANGE=validation issue | PURPLE=checkpoint/memory | WHITE=skill metrics.');let stopped=false,timer=null;const schedule=delay=>{if(stopped)return;timer=setTimeout(async()=>{try{const report=await runLearningCycle();const q=await loadQueue();const pending=(q.pending||[]).length;const wait=nextSchedulerDelay(pending,idleInterval,PROVIDER_DISCOVERY_MINUTES*60000);log('LOOP-NEXT','Next cycle in '+Math.round(wait/1000)+'s | pending='+pending+' | discovery cadence='+PROVIDER_DISCOVERY_MINUTES+'m | skills used='+Number(report.skills_used||0)+' | skill runs='+Number(report.skill_runs||0));schedule(wait);}catch(error){log('TIMER-ERROR',error.message);schedule(Math.min(idleInterval,60000));}},delay);if(timer.unref)timer.unref();};schedule(3000);const handle={stop(){stopped=true;if(timer)clearTimeout(timer);},get active(){return !stopped;}};global.__pikaRepoLearningTimer=handle;return handle;}
+function startRepoLearningLoop(options={}){const idleInterval=Math.max(5,Number(options.intervalMinutes||INTERVAL_MINUTES))*60000;if(global.__pikaRepoLearningTimer){log('SCHEDULER','Already registered.');return global.__pikaRepoLearningTimer;}log('SCHEDULER','Continuous learn-use loop registered. Sources='+ENABLED_PROVIDERS.join(',')+'; queue poll='+Math.round(QUEUE_POLL_MS/1000)+'s; discovery interval='+PROVIDER_DISCOVERY_MINUTES+'m; idle interval='+Math.round(idleInterval/60000)+'m.');log('LEGEND','CYAN=cycle/scheduler | BLUE=public-source discovery | MAGENTA=repository/queue | GRAY=file scan | GREEN=skill success/create | RED=skill failure | ORANGE=validation issue | PURPLE=checkpoint/memory | WHITE=skill metrics.');let stopped=false,timer=null;const schedule=delay=>{if(stopped)return;timer=setTimeout(async()=>{try{const report=await runLearningCycle();const q=await loadQueue();const pending=(q.pending||[]).length;const baseWait=nextSchedulerDelay(pending,idleInterval,PROVIDER_DISCOVERY_MINUTES*60000);const wait=governor.backoffDelay(baseWait,report.no_progress_cycles);if(wait>baseWait)log('STALL',report.no_progress_cycles+' cycles in a row studied no new files; backing off to '+Math.round(wait/1000)+'s. Check provider errors above.');log('LOOP-NEXT','Next cycle in '+Math.round(wait/1000)+'s | pending='+pending+' | discovery cadence='+PROVIDER_DISCOVERY_MINUTES+'m | skills used='+Number(report.skills_used||0)+' | skill runs='+Number(report.skill_runs||0));schedule(wait);}catch(error){log('TIMER-ERROR',error.message);schedule(Math.min(idleInterval,60000));}},delay);if(timer.unref)timer.unref();};schedule(3000);const handle={stop(){stopped=true;if(timer)clearTimeout(timer);},get active(){return !stopped;}};global.__pikaRepoLearningTimer=handle;return handle;}
 function nextSchedulerDelay(pendingCount,idleInterval,discoveryInterval){return Number(pendingCount)>0?QUEUE_POLL_MS:Math.min(Number(idleInterval)||0,Number(discoveryInterval)||0);}
 function getLearningStatus(){return{...runtimeStatus,running:busy,interval_minutes:INTERVAL_MINUTES,queue_poll_seconds:Math.round(QUEUE_POLL_MS/1000),discovery_interval_minutes:PROVIDER_DISCOVERY_MINUTES,public_sources:ENABLED_PROVIDERS,github_token_configured:!!TOKEN,scheduler_active:!!global.__pikaRepoLearningTimer?.active};}
 module.exports={runLearningCycle,startRepoLearningLoop,inspectSource,inspectPythonSource,inspectStructuredSource,accountRepositoryResult,mergeCandidates,revisionOf,getLearningStatus,useLearnedSkills,loadMaintenanceFindings,nextSchedulerDelay,recordSkillOutcomes,GitHubRateLimitError,SourceTooLargeError,summarizeSkillMetrics,formatLearningLog,learningLogColor,applyProviderCooldown,clearProviderCooldown};
